@@ -42,8 +42,8 @@ class SourceMapTile(SourceBaseModel):
 
 
 class SourceMapData(SourceBaseModel):
-    map: list[list[int]]
-    tiles: list[SourceMapTile]
+    map: list[list[int]] | None
+    tiles: list[SourceMapTile] | None
     block_edges: list[Any] | dict[str, Any] | None = Field(
         default=None, alias="blockEdges"
     )
@@ -110,7 +110,7 @@ class SourceEnemyDbRef(SourceBaseModel):
 
 
 class SourceWaveAction(SourceBaseModel):
-    action_type: str = Field(alias="actionType")
+    action_type: str | int | None = Field(default=None, alias="actionType")
     managed_by_scheduler: bool = Field(alias="managedByScheduler")
     key: str
     count: int
@@ -118,8 +118,10 @@ class SourceWaveAction(SourceBaseModel):
     interval: float
     route_index: int = Field(alias="routeIndex")
     block_fragment: bool = Field(alias="blockFragment")
-    auto_preview_route: bool = Field(alias="autoPreviewRoute")
-    auto_display_enemy_info: bool = Field(alias="autoDisplayEnemyInfo")
+    auto_preview_route: bool | None = Field(default=None, alias="autoPreviewRoute")
+    auto_display_enemy_info: bool | None = Field(
+        default=None, alias="autoDisplayEnemyInfo"
+    )
     is_unharmful_and_always_count_as_killed: bool = Field(
         alias="isUnharmfulAndAlwaysCountAsKilled"
     )
@@ -130,11 +132,13 @@ class SourceWaveAction(SourceBaseModel):
     random_spawn_group_pack_key: str | None = Field(
         default=None, alias="randomSpawnGroupPackKey"
     )
-    random_type: str = Field(alias="randomType")
-    refresh_type: str = Field(alias="refreshType")
-    weight: int
-    dont_block_wave: bool = Field(alias="dontBlockWave")
-    force_block_wave_in_branch: bool = Field(alias="forceBlockWaveInBranch")
+    random_type: str | int | None = Field(default=None, alias="randomType")
+    refresh_type: str | None = Field(default=None, alias="refreshType")
+    weight: int | None = Field(default=None)
+    dont_block_wave: bool | None = Field(default=None, alias="dontBlockWave")
+    force_block_wave_in_branch: bool | None = Field(
+        default=None, alias="forceBlockWaveInBranch"
+    )
 
 
 class SourceWaveFragment(SourceBaseModel):
@@ -174,8 +178,8 @@ class SourceLevel(SourceBaseModel):
     global_buffs: list[Any] | dict[str, Any] | None = Field(
         default=None, alias="globalBuffs"
     )
-    routes: list[SourceLevelRoute] | None = None
-    extra_routes: list[SourceLevelRoute] | None = Field(
+    routes: list[SourceLevelRoute | None] | None = None
+    extra_routes: list[SourceLevelRoute | None] | None = Field(
         default=None, alias="extraRoutes"
     )
     enemies: list[SourceEnemy] | None = None

@@ -1,56 +1,41 @@
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
-class LevelOptions(BaseModel):
-    """
-    Options for a level.
-    """
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    character_limit: int = Field(default=0, alias="characterLimit")
-    max_life_point: int = Field(default=0, alias="maxLifePoint")
-    initial_cost: int = Field(default=0, alias="initialCost")
-    max_cost: int = Field(default=0, alias="maxCost")
-    cost_increase_time: float = Field(default=0.0, alias="costIncreaseTime")
-    move_multiplier: float = Field(default=1.0, alias="moveMultiplier")
-    steering_enabled: bool = Field(default=False, alias="steeringEnabled")
-    reachable_check_ignore_start_tile: bool = Field(
-        default=False, alias="reachableCheckIgnoreStartTile"
-    )
+class LevelRules(BaseModel):
+    character_limit: int
+    max_life_point: int
+    initial_deployment_points: int
+    max_deployment_points: int
+    deployment_point_regeneration_time: float
+    move_multiplier: float
+    steering_enabled: bool
+    reachable_check_ignore_start_tile: bool
+    max_play_time: float
+    function_disable_mask: int | str
+    training_level: bool
+    hard_training_level: bool
+    predefined_cards_selectable: bool
 
 
-class SourceMapTile(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    tile_key: str = Field(alias="tileKey")
-    height_type: int | str = Field(default=0, alias="heightType")
-    buildable_type: int | str = Field(default=0, alias="buildableType")
-    passable_mask: int | str = Field(default=0, alias="passableMask")
-    player_side_mask: int | str = Field(default=0, alias="playerSideMask")
+class MapTile(BaseModel):
+    tile_key: str
+    height_type: int | str
+    buildable_type: int | str
+    passable_mask: int | str
+    player_side_mask: int | str
     blackboard: list[Any] | dict[str, Any] | None = None
     effects: list[Any] | dict[str, Any] | None = None
 
 
 class MapData(BaseModel):
-    """
-    Map data for a level.
-    """
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    map: list[list[int]]
-    tiles: list[SourceMapTile]
-    block_edges: list[Any] | dict[str, Any] | None = Field(
-        default=None, alias="blockEdges"
-    )
+    grid: list[list[int]]
+    tiles: list[MapTile]
+    block_edges: list[Any] | dict[str, Any] | None = None
     tags: list[Any] | dict[str, Any] | None = None
     effects: list[Any] | dict[str, Any] | None = None
-    layer_rects: list[Any] | dict[str, Any] | None = Field(
-        default=None, alias="layerRects"
-    )
+    layer_rects: list[Any] | dict[str, Any] | None = None
 
 
 class GridPosition(BaseModel):
@@ -64,26 +49,97 @@ class Vector2(BaseModel):
 
 
 class RouteCheckpoint(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    type: int | str = 0
-    time: float = 0.0
+    type: int | str
+    time: float
     position: GridPosition | None = None
-    reach_offset: Vector2 | None = Field(default=None, alias="reachOffset")
-    randomize_reach_offset: bool = Field(default=False, alias="randomizeReachOffset")
-    reach_distance: float = Field(default=0.0, alias="reachDistance")
+    reach_offset: Vector2 | None = None
+    randomize_reach_offset: bool
+    reach_distance: float
 
 
-class SourceLevelRoute(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+class LevelRoute(BaseModel):
+    motion_mode: int | str
+    start_position: GridPosition | None = None
+    end_position: GridPosition | None = None
+    spawn_random_range: Vector2 | None = None
+    spawn_offset: Vector2 | None = None
+    checkpoints: list[RouteCheckpoint] = []
+    allow_diagonal_move: bool
+    visit_every_tile_center: bool
+    visit_every_node_center: bool
+    visit_every_check_point: bool
 
-    motion_mode: int | str = Field(default=0, alias="motionMode")
-    start_position: GridPosition | None = Field(default=None, alias="startPosition")
-    end_position: GridPosition | None = Field(default=None, alias="endPosition")
-    spawn_random_range: Vector2 | None = Field(default=None, alias="spawnRandomRange")
-    spawn_offset: Vector2 | None = Field(default=None, alias="spawnOffset")
-    checkpoints: list[RouteCheckpoint] | None = None
-    allow_diagonal_move: bool = Field(default=False, alias="allowDiagonalMove")
-    visit_every_tile_center: bool = Field(default=False, alias="visitEveryTileCenter")
-    visit_every_node_center: bool = Field(default=False, alias="visitEveryNodeCenter")
-    visit_every_check_point: bool = Field(default=False, alias="visitEveryCheckPoint")
+
+class WaveAction(BaseModel):
+    action_type: str | int | None
+    managed_by_scheduler: bool | None
+    key: str
+    count: int
+    pre_delay: float
+    interval: float
+    route_index: int
+    block_fragment: bool
+    auto_preview_route: bool | None
+    auto_display_enemy_info: bool | None
+    is_unharmful_and_always_count_as_killed: bool
+    hidden_group: str | None = None
+    random_spawn_group_key: str | None = None
+    random_spawn_group_pack_key: str | None = None
+    random_type: str | int | None
+    refresh_type: str | None
+    weight: int | None
+    dont_block_wave: bool | None
+    force_block_wave_in_branch: bool | None
+
+
+class WaveFragment(BaseModel):
+    pre_delay: float
+    actions: list[WaveAction]
+
+
+class LevelWave(BaseModel):
+    pre_delay: float
+    post_delay: float
+    max_time_waiting_for_next_wave: float
+    fragments: list[WaveFragment]
+    advanced_wave_tag: str | None = None
+
+
+class EnemyDefinition(BaseModel):
+    key: str
+    level: int
+    name: str | None = None
+    description: str | None = None
+    tags: list[str] = []
+    level_type: str | None = None
+    attributes: dict[str, Any] | None = None
+    skills: list[dict[str, Any]] = []
+    stage_overrides: dict[str, Any] | None = None
+    source: str
+
+
+class UnsupportedMechanics(BaseModel):
+    runes: list[dict[str, Any]] = []
+    optional_runes: list[dict[str, Any]] | dict[str, list[dict[str, Any]]] = {}
+    global_buffs: list[Any] | dict[str, Any] | None = None
+    branches: Any = None
+    predefines: dict[str, Any] | None = None
+    hard_predefines: dict[str, Any] | None = None
+    opera_config: Any = None
+    camera_plugin: Any = None
+
+
+class Level(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    level_id: str | None
+    map_id: str | None
+    rules: LevelRules
+    map: MapData
+    routes: list[LevelRoute] = []
+    extra_routes: list[LevelRoute] = []
+    waves: list[LevelWave] = []
+    enemies: list[EnemyDefinition] = []
+    restrictions: list[Any] = []
+    excluded_character_ids: list[str] = []
+    unsupported_mechanics: UnsupportedMechanics
