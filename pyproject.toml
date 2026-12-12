@@ -12,6 +12,11 @@ dependencies = [
     "ruff>=0.17.5",
 ]
 
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
 [project.scripts]
 arknights-stage-compiler = "arknights_stage_compiler:main"
 

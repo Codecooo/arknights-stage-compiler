@@ -1,16 +1,16 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class UnlockCondition(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+class SourceStageBaseModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
 
+
+class UnlockCondition(SourceStageBaseModel):
     stage_id: str = Field(alias="stageId")
     complete_state: int | str = Field(alias="completeState")
 
 
-class StageReward(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class StageReward(SourceStageBaseModel):
     type: str
     id: str
     drop_type: str | None = Field(default=None, alias="dropType")
@@ -18,35 +18,37 @@ class StageReward(BaseModel):
     count: int | None = None
 
 
-class StageDropInfo(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    first_pass_rewards: list[StageReward] | None = Field(default=None, alias="firstPassRewards")
-    first_complete_rewards: list[StageReward] | None = Field(default=None, alias="firstCompleteRewards")
+class StageDropInfo(SourceStageBaseModel):
+    first_pass_rewards: list[StageReward] | None = Field(
+        default=None, alias="firstPassRewards"
+    )
+    first_complete_rewards: list[StageReward] | None = Field(
+        default=None, alias="firstCompleteRewards"
+    )
     pass_rewards: list[StageReward] | None = Field(default=None, alias="passRewards")
-    complete_rewards: list[StageReward] | None = Field(default=None, alias="completeRewards")
-    display_rewards: list[StageReward] | None = Field(default=None, alias="displayRewards")
-    display_detail_rewards: list[StageReward] | None = Field(default=None, alias="displayDetailRewards")
+    complete_rewards: list[StageReward] | None = Field(
+        default=None, alias="completeRewards"
+    )
+    display_rewards: list[StageReward] | None = Field(
+        default=None, alias="displayRewards"
+    )
+    display_detail_rewards: list[StageReward] | None = Field(
+        default=None, alias="displayDetailRewards"
+    )
 
 
-class ExtraCondition(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class ExtraCondition(SourceStageBaseModel):
     index: int
     template: str
     unlock_param: list[str] = Field(alias="unlockParam")
 
 
-class ExtraProgressInfo(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class ExtraProgressInfo(SourceStageBaseModel):
     progress_type: str = Field(alias="progressType")
     desc_list: list[str] | dict[str, str] | None = Field(default=None, alias="descList")
 
 
-class ExtraInfo(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class ExtraInfo(SourceStageBaseModel):
     stage_id: str = Field(alias="stageId")
     rewards: list[StageReward]
     progress_info: ExtraProgressInfo = Field(alias="progressInfo")
@@ -55,9 +57,7 @@ class ExtraInfo(BaseModel):
     unlock_desc: str | None = Field(default=None, alias="unlockDesc")
 
 
-class SourceStageMetadata(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+class SourceStageMetadata(SourceStageBaseModel):
     stage_type: str = Field(alias="stageType")
     difficulty: str
     performance_stage_flag: str = Field(alias="performanceStageFlag")
@@ -114,7 +114,9 @@ class SourceStageMetadata(BaseModel):
     start_button_override_id: str | None = Field(alias="startButtonOverrideId")
     is_stage_patch: bool = Field(alias="isStagePatch")
     main_stage_id: str | None = Field(alias="mainStageId")
-    extra_condition: list[ExtraCondition] | None = Field(default=None, alias="extraCondition")
+    extra_condition: list[ExtraCondition] | None = Field(
+        default=None, alias="extraCondition"
+    )
     extra_info: list[ExtraInfo] | None = Field(default=None, alias="extraInfo")
     six_star_base_desc: str | None = Field(alias="sixStarBaseDesc")
     six_star_display_reward_list: list[StageReward] | None = Field(

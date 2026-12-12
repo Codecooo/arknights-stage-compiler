@@ -17,7 +17,9 @@ class LevelOptions(BaseModel):
     cost_increase_time: float = Field(default=0.0, alias="costIncreaseTime")
     move_multiplier: float = Field(default=1.0, alias="moveMultiplier")
     steering_enabled: bool = Field(default=False, alias="steeringEnabled")
-    reachable_check_ignore_start_tile: bool = Field(default=False, alias="reachableCheckIgnoreStartTile")
+    reachable_check_ignore_start_tile: bool = Field(
+        default=False, alias="reachableCheckIgnoreStartTile"
+    )
 
 
 class SourceMapTile(BaseModel):
@@ -41,10 +43,14 @@ class MapData(BaseModel):
 
     map: list[list[int]]
     tiles: list[SourceMapTile]
-    block_edges: list[Any] | dict[str, Any] | None = Field(default=None, alias="blockEdges")
+    block_edges: list[Any] | dict[str, Any] | None = Field(
+        default=None, alias="blockEdges"
+    )
     tags: list[Any] | dict[str, Any] | None = None
     effects: list[Any] | dict[str, Any] | None = None
-    layer_rects: list[Any] | dict[str, Any] | None = Field(default=None, alias="layerRects")
+    layer_rects: list[Any] | dict[str, Any] | None = Field(
+        default=None, alias="layerRects"
+    )
 
 
 class GridPosition(BaseModel):
@@ -56,7 +62,7 @@ class Vector2(BaseModel):
     x: float
     y: float
 
-    
+
 class RouteCheckpoint(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
