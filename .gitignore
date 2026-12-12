@@ -8,3 +8,7 @@ wheels/
 
 # Virtual environments
 .venv
+
+# External game data and generated compiler output
+src/arknights_stage_compiler/source/ArknightsGameData/
+output/

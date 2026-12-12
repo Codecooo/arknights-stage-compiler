@@ -102,6 +102,67 @@ def make_fixture(tmp_path: Path) -> tuple[SourceRepository, Path]:
     return SourceRepository(tmp_path / "source"), tmp_path / "output"
 
 
+def make_success_fixture(tmp_path: Path) -> tuple[SourceRepository, Path]:
+    gamedata = tmp_path / "source" / "zh_CN" / "gamedata"
+    (gamedata / "excel").mkdir(parents=True)
+    level_dir = gamedata / "levels" / "obt" / "main"
+    level_dir.mkdir(parents=True)
+    (gamedata / "levels" / "enemydata").mkdir(parents=True)
+    (gamedata / "excel" / "stage_table.json").write_text(
+        json.dumps(
+            {
+                "stages": {
+                    "main_01": stage_metadata(
+                        "main_01",
+                        "obt/main/level_main_01",
+                    )
+                }
+            }
+        )
+    )
+    (gamedata / "levels" / "enemydata" / "enemy_database.json").write_text(
+        json.dumps({"enemies": []})
+    )
+    (level_dir / "level_main_01.json").write_text(
+        json.dumps(
+            {
+                "options": {
+                    "characterLimit": 8,
+                    "maxLifePoint": 20,
+                    "initialCost": 10,
+                    "maxCost": 99,
+                    "costIncreaseTime": 1.0,
+                    "moveMultiplier": 0.5,
+                    "steeringEnabled": True,
+                    "reachableCheckIgnoreStartTile": False,
+                    "isTrainingLevel": False,
+                    "isHardTrainingLevel": False,
+                    "isPredefinedCardsSelectable": False,
+                    "displayRestTime": False,
+                    "maxPlayTime": -1.0,
+                    "functionDisableMask": "NONE",
+                    "configBlackBoard": None,
+                },
+                "levelId": None,
+                "mapId": None,
+                "mapData": {
+                    "map": [[0]],
+                    "tiles": [
+                        {
+                            "tileKey": "tile_floor",
+                            "heightType": "LOWLAND",
+                            "buildableType": "MELEE",
+                            "passableMask": "ALL",
+                            "playerSideMask": "ALL",
+                        }
+                    ],
+                },
+            }
+        )
+    )
+    return SourceRepository(tmp_path / "source"), tmp_path / "output"
+
+
 def test_atomic_json_output_is_deterministic(tmp_path: Path) -> None:
     path = tmp_path / "nested" / "data.json"
     first = write_json_atomic(path, {"b": 2, "a": 1})
@@ -130,3 +191,21 @@ def test_compile_unknown_stage_reports_failed(tmp_path: Path) -> None:
 
     assert manifest.stages[0].status == "failed"
     assert "Stage ID not found" in manifest.stages[0].diagnostics[0]
+
+
+def test_fixture_compile_writes_stage_and_manifest(tmp_path: Path) -> None:
+    source, output = make_success_fixture(tmp_path)
+    manifest = Compiler(source.root, output).compile()
+
+    assert manifest.stages[0].stage_id == "main_01"
+    assert manifest.stages[0].status == "complete"
+    assert (output / "stages" / "main_01.json").is_file()
+
+    stage = json.loads((output / "stages" / "main_01.json").read_text())
+    assert stage["schema_version"] == "1"
+    assert stage["metadata"]["id"] == "main_01"
+    assert stage["level"]["map"]["grid"] == [[0]]
+
+    first_manifest = (output / "manifest.json").read_text()
+    Compiler(source.root, output).compile()
+    assert (output / "manifest.json").read_text() == first_manifest
