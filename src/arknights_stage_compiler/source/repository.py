@@ -16,17 +16,26 @@ class SourceRepository:
         self.levels_root = self.game_data_root / "levels"
 
     def _load_json(self, path: Path) -> dict[str, Any]:
+        display_path = self.display_path(path)
         if not path.is_file():
-            raise FileNotFoundError(f"Source file not found: {path}")
+            raise FileNotFoundError(f"Source file not found: {display_path}")
 
         try:
             with path.open("r", encoding="utf-8") as file:
                 value = json.load(file)
         except json.JSONDecodeError as exc:
-            raise ValueError(f"Malformed JSON in source file {path}: {exc}") from exc
+            raise ValueError(
+                f"Malformed JSON in source file {display_path}: {exc}"
+            ) from exc
         if not isinstance(value, dict):
-            raise TypeError(f"Expected a JSON object in source file {path}")
+            raise TypeError(f"Expected a JSON object in source file {display_path}")
         return value
+
+    def display_path(self, path: Path) -> str:
+        try:
+            return path.resolve().relative_to(self.root).as_posix()
+        except ValueError:
+            return path.name
 
     def load_stage_table(self) -> dict[str, Any]:
         path = self.excel_root / "stage_table.json"
@@ -53,7 +62,7 @@ class SourceRepository:
         candidate = self.levels_root
         for index, part in enumerate(parts):
             if not candidate.is_dir():
-                return candidate / part
+                return candidate.joinpath(*parts[index:])
             exact = candidate / part
             if exact.exists():
                 candidate = exact
@@ -64,7 +73,7 @@ class SourceRepository:
                 if child.name.casefold() == part.casefold()
             ]
             if len(matches) != 1:
-                return candidate / part
+                return candidate.joinpath(*parts[index:])
             candidate = matches[0]
 
         path = candidate

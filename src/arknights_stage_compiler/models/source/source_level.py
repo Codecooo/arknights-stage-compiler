@@ -195,6 +195,6 @@ class SourceLevel(SourceBaseModel):
     exclude_char_id_list: list[str] | None = Field(
         default=None, alias="excludeCharIdList"
     )
-    random_seed: int = 0
+    random_seed: int = Field(default=0, alias="randomSeed")
     opera_config: Any = Field(default=None, alias="operaConfig")
     camera_plugin: Any = Field(default=None, alias="cameraPlugin")

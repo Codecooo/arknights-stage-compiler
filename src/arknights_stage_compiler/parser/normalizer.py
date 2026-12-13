@@ -93,6 +93,9 @@ ENEMY_PROFILE_FIELDS = {
     "spData": "sp_data",
 }
 
+ENEMY_REFERENCE_ACTION_TYPES = {"SPAWN", "DISPLAY_ENEMY_INFO", 0, 1, 5}
+RANDOMIZED_ENEMY_ACTION_TYPES = {"SPAWN", 0}
+
 
 def _snake_case(value: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", value).lower()
@@ -362,13 +365,17 @@ def normalize_metadata(source: SourceStageMetadata) -> StageMetadata:
 def _grid_position(value: Any) -> GridPosition | None:
     if value is None:
         return None
-    return GridPosition(row=value.row, col=value.col)
+    return GridPosition(
+        row=value.row,
+        col=value.col,
+        additional_data=value.model_extra or {},
+    )
 
 
 def _vector(value: Any) -> Vector2 | None:
     if value is None:
         return None
-    return Vector2(x=value.x, y=value.y)
+    return Vector2(x=value.x, y=value.y, additional_data=value.model_extra or {})
 
 
 def _route(source: Any) -> LevelRoute | None:
@@ -464,18 +471,23 @@ def normalize_level(
         else EnemyDatabaseIndex({})
     )
 
-    tiles = [
-        MapTile(
-            tile_key=tile.tile_key,
-            height_type=tile.height_type,
-            buildable_type=tile.buildable_type,
-            passable_mask=tile.passable_mask,
-            player_side_mask=tile.player_side_mask,
-            blackboard=tile.blackboard,
-            effects=tile.effects,
-        )
-        for tile in source.map_data.tiles or []
-    ]
+    tiles = (
+        [
+            MapTile(
+                tile_key=tile.tile_key,
+                height_type=tile.height_type,
+                buildable_type=tile.buildable_type,
+                passable_mask=tile.passable_mask,
+                player_side_mask=tile.player_side_mask,
+                blackboard=tile.blackboard,
+                effects=tile.effects,
+                additional_data=tile.model_extra or {},
+            )
+            for tile in source.map_data.tiles or []
+        ]
+        if source.map_data.tiles is not None
+        else None
+    )
 
     enemies: list[EnemyDefinition] = []
     unresolved_enemies: list[UnresolvedEnemyReference] = []
@@ -577,6 +589,7 @@ def normalize_level(
     extra_route_slot_count = (
         len(source.extra_routes) if source.extra_routes is not None else 0
     )
+    exported_enemy_keys = {enemy.key for enemy in enemies}
     for wave_index, wave in enumerate(source.waves or []):
         for fragment_index, fragment in enumerate(wave.fragments):
             for action_index, action in enumerate(fragment.actions):
@@ -589,9 +602,31 @@ def normalize_level(
                         f"extraRoutes has {extra_route_slot_count} slots"
                         ". routeIndex is validated against routes only"
                     )
+                # Null entries are real positional slots in the upstream data.
+                if action.action_type not in ENEMY_REFERENCE_ACTION_TYPES:
+                    continue
+                if (
+                    not action.key
+                    and action.action_type in RANDOMIZED_ENEMY_ACTION_TYPES
+                    and action.random_spawn_group_key
+                ):
+                    continue
+                if action.key not in exported_enemy_keys:
+                    diagnostics.append(
+                        f"Stage {stage_id or '<unknown>'}: wave {wave_index}, "
+                        f"fragment {fragment_index}, action {action_index} "
+                        f"({action.action_type!r}) references enemy "
+                        f"{action.key!r}, which is not exported for this stage"
+                    )
 
-    raw_runes = [rune.model_dump(by_alias=True) for rune in source.runes or []]
-    if isinstance(source.optional_runes, dict):
+    raw_runes = (
+        [rune.model_dump(by_alias=True) for rune in source.runes]
+        if source.runes is not None
+        else None
+    )
+    if source.optional_runes is None:
+        raw_optional_runes = None
+    elif isinstance(source.optional_runes, dict):
         raw_optional_runes = {
             group: [rune.model_dump(by_alias=True) for rune in runes]
             for group, runes in source.optional_runes.items()
@@ -618,6 +653,18 @@ def normalize_level(
         ),
         opera_config=source.opera_config,
         camera_plugin=source.camera_plugin,
+        additional_source_data={
+            **(source.model_extra or {}),
+            **{
+                alias: getattr(source, field_name)
+                for field_name, alias in (
+                    ("bgm_event", "bgmEvent"),
+                    ("environment_se", "environmentSe"),
+                    ("random_seed", "randomSeed"),
+                )
+                if field_name in source.model_fields_set
+            },
+        },
     )
     if any(
         [
@@ -702,22 +749,42 @@ def normalize_level(
             training_level=source.options.is_training_level,
             hard_training_level=source.options.is_hard_training_level,
             predefined_cards_selectable=(source.options.is_predefined_cards_selectable),
+            additional_data=source.options.model_dump(
+                by_alias=True,
+                exclude_unset=True,
+                exclude={
+                    "character_limit",
+                    "max_life_point",
+                    "initial_cost",
+                    "max_cost",
+                    "cost_increase_time",
+                    "move_multiplier",
+                    "steering_enabled",
+                    "reachable_check_ignore_start_tile",
+                    "is_training_level",
+                    "is_hard_training_level",
+                    "is_predefined_cards_selectable",
+                    "max_play_time",
+                    "function_disable_mask",
+                },
+            ),
         ),
         map=MapData(
-            grid=source.map_data.map or [],
+            grid=source.map_data.map,
             tiles=tiles,
             block_edges=source.map_data.block_edges,
             tags=source.map_data.tags,
             effects=source.map_data.effects,
             layer_rects=source.map_data.layer_rects,
+            additional_data=source.map_data.model_extra or {},
         ),
         routes=routes,
         extra_routes=extra_routes,
-        waves=waves,
+        waves=waves if source.waves is not None else None,
         enemies=enemies,
         unresolved_enemies=unresolved_enemies,
-        restrictions=source.tiles_disallow_to_locate or [],
-        excluded_character_ids=source.exclude_char_id_list or [],
+        restrictions=source.tiles_disallow_to_locate,
+        excluded_character_ids=source.exclude_char_id_list,
         unsupported_mechanics=unsupported,
     )
     return level, diagnostics

@@ -62,7 +62,7 @@ def test_a003_02_preserves_enemy_profiles_and_wave_references(tmp_path: Path) ->
         for entry in enemy_database["enemies"]
     }
 
-    assert stage["schema_version"] == "2"
+    assert stage["schema_version"] == "3"
     assert len(raw_level["routes"]) == len(normalized_level["routes"]) == 35
     assert len(raw_level["enemyDbRefs"]) == len(normalized_level["enemies"]) == 3
     assert not any("route index" in item for item in diagnostics)

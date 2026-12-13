@@ -20,7 +20,7 @@ from arknights_stage_compiler.parser.normalizer import (
 from arknights_stage_compiler.source.repository import SourceRepository
 
 COMPILER_VERSION = "0.1.0"
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 
 
 @dataclass
@@ -190,14 +190,23 @@ class Compiler:
                         StageResult(
                             stage_id=actual_id,
                             status="skipped",
-                            diagnostics=[f"Battle level file not found: {level_path}"],
+                            diagnostics=[
+                                (
+                                    f"Battle level file not found: "
+                                    f"{self.repository.display_path(level_path)}"
+                                )
+                            ],
                         )
                     )
                     continue
                 raw_level = self.repository.load_level(metadata.level_id)
                 source_level = SourceLevel.model_validate(raw_level)
             except (FileNotFoundError, TypeError, ValueError, ValidationError) as exc:
-                source_path = level_path or Path(metadata.level_id)
+                source_path = (
+                    self.repository.display_path(level_path)
+                    if level_path is not None
+                    else metadata.level_id
+                )
                 results.append(
                     StageResult(
                         stage_id=actual_id,

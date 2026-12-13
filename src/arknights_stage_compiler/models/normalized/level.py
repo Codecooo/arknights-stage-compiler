@@ -22,6 +22,7 @@ class LevelRules(BaseModel):
     training_level: bool
     hard_training_level: bool
     predefined_cards_selectable: bool
+    additional_data: dict[str, Any] = {}
 
 
 class MapTile(BaseModel):
@@ -32,25 +33,29 @@ class MapTile(BaseModel):
     player_side_mask: int | str
     blackboard: list[Any] | dict[str, Any] | None = None
     effects: list[Any] | dict[str, Any] | None = None
+    additional_data: dict[str, Any] = {}
 
 
 class MapData(BaseModel):
-    grid: list[list[int]]
-    tiles: list[MapTile]
+    grid: list[list[int]] | None
+    tiles: list[MapTile] | None
     block_edges: list[Any] | dict[str, Any] | None = None
     tags: list[Any] | dict[str, Any] | None = None
     effects: list[Any] | dict[str, Any] | None = None
     layer_rects: list[Any] | dict[str, Any] | None = None
+    additional_data: dict[str, Any] = {}
 
 
 class GridPosition(BaseModel):
     row: int
     col: int
+    additional_data: dict[str, Any] = {}
 
 
 class Vector2(BaseModel):
     x: float
     y: float
+    additional_data: dict[str, Any] = {}
 
 
 class RouteCheckpoint(BaseModel):
@@ -116,14 +121,15 @@ class LevelWave(BaseModel):
 
 
 class UnsupportedMechanics(BaseModel):
-    runes: list[dict[str, Any]] = []
-    optional_runes: list[dict[str, Any]] | dict[str, list[dict[str, Any]]] = {}
+    runes: list[dict[str, Any]] | None = None
+    optional_runes: list[dict[str, Any]] | dict[str, list[dict[str, Any]]] | None = None
     global_buffs: list[Any] | dict[str, Any] | None = None
     branches: Any = None
     predefines: dict[str, Any] | None = None
     hard_predefines: dict[str, Any] | None = None
     opera_config: Any = None
     camera_plugin: Any = None
+    additional_source_data: dict[str, Any] = {}
 
 
 class Level(BaseModel):
@@ -135,9 +141,9 @@ class Level(BaseModel):
     map: MapData
     routes: list[LevelRoute | None] | None = None
     extra_routes: list[LevelRoute | None] | None = None
-    waves: list[LevelWave] = []
+    waves: list[LevelWave] | None = None
     enemies: list[EnemyDefinition] = []
     unresolved_enemies: list[UnresolvedEnemyReference] = []
-    restrictions: list[Any] = []
-    excluded_character_ids: list[str] = []
+    restrictions: list[Any] | None = None
+    excluded_character_ids: list[str] | None = None
     unsupported_mechanics: UnsupportedMechanics

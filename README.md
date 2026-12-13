@@ -86,7 +86,7 @@ preserved and a diagnostic marks their precedence as unverified.
 
 The manifest contains:
 
-- normalized schema version (`2`);
+- normalized schema version (`3`);
 - compiler version;
 - local source Git revision when available;
 - every considered stage;
@@ -128,3 +128,32 @@ Some battle mechanics remain only partially interpreted.
 Global buffs, branches, predefines, and some presentation/client fields
 are preserved as raw data or diagnostics instead of silently discarded or
 inventing game semantics.
+
+### Source-field preservation
+
+The compiler maps battle rules, map grid/tile properties, routes, waves,
+enemy definitions, restrictions, and known level mechanics into the normalized
+contract. Unknown level and option properties are retained in
+`unsupported_mechanics.additional_source_data` and `rules.additional_data`.
+Unknown map and tile properties are retained in each object's `additional_data`.
+Unknown route coordinate/vector properties are retained as well.
+Known level properties not otherwise normalized (such as `bgmEvent`,
+`environmentSe`, and `randomSeed`) are retained as source data rather than
+discarded. This raw data is not interpreted by the compiler.
+
+Stage-table metadata is intentionally a product-focused projection; fields
+outside the normalized identity, category, difficulty, unlock, relationship,
+and danger properties (including reward/economy, presentation, and progression
+details) are excluded. The enemy database envelope is also excluded; only
+referenced enemy profiles and selected levels are emitted.
+
+Nullable and empty map grids, tile arrays, waves, routes, restrictions, and
+rune collections remain distinct in schema version 3. Null route entries are
+preserved as positional slots: the configured checkout contains many in-range
+actions referencing such slots, so they are not treated as out-of-range errors.
+`routeIndex` is checked against `routes`, not `extraRoutes`. Enemy resolution is
+checked only for enemy-bearing actions (`SPAWN`, `DISPLAY_ENEMY_INFO`, and
+observed legacy numeric action types 0, 1, and 5); other action types may use
+their key for stories, sound, predefined entities, or other non-enemy data.
+An empty spawn key paired with `randomSpawnGroupKey` is a group reference and
+does not identify one specific enemy to resolve.

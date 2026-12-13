@@ -1,3 +1,6 @@
+import pytest
+from pydantic import ValidationError
+
 from arknights_stage_compiler.models.source.source_level import SourceLevel
 from arknights_stage_compiler.models.source.source_stage_metadata import (
     SourceStageMetadata,
@@ -235,12 +238,161 @@ def test_normalize_level_reports_unresolved_enemy_and_bad_route() -> None:
     level_source = source_level()
     level_source.enemy_db_refs[0].id = "missing_enemy"
     level_source.waves[0].fragments[0].actions[0].route_index = 9
+    level_source.waves[0].fragments[0].actions.append(
+        level_source.waves[0]
+        .fragments[0]
+        .actions[0]
+        .model_copy(update={"route_index": -1})
+    )
 
     level, diagnostics = normalize_level(level_source, enemy_database())
 
     assert any("Enemy database has no entry" in item for item in diagnostics)
     assert any("route index 9" in item for item in diagnostics)
+    assert any("route index -1" in item for item in diagnostics)
     assert level.unresolved_enemies[0].requested_level == 0
+
+
+def test_route_index_to_null_slot_preserves_slot_without_false_error() -> None:
+    raw = source_level().model_dump(by_alias=True)
+    raw["routes"] = [None]
+    raw["waves"][0]["fragments"][0]["actions"][0]["routeIndex"] = 0
+
+    level, diagnostics = normalize_level(
+        SourceLevel.model_validate(raw), enemy_database()
+    )
+
+    assert level.routes == [None]
+    assert not any("route index 0" in item for item in diagnostics)
+
+
+@pytest.mark.parametrize(
+    "action_type",
+    ["SPAWN", "DISPLAY_ENEMY_INFO", 0, 1, 5],
+)
+def test_missing_enemy_key_is_reported_with_wave_coordinates(
+    action_type: str | int,
+) -> None:
+    raw = source_level().model_dump(by_alias=True)
+    action = raw["waves"][0]["fragments"][0]["actions"][0]
+    action["actionType"] = action_type
+    action["key"] = "missing_enemy"
+
+    _, diagnostics = normalize_level(
+        SourceLevel.model_validate(raw),
+        enemy_database(),
+        stage_id="main_01",
+    )
+
+    assert any(
+        "Stage main_01: wave 0, fragment 0, action 0" in item
+        and "references enemy 'missing_enemy'" in item
+        and repr(action_type) in item
+        for item in diagnostics
+    )
+
+
+def test_non_enemy_action_does_not_require_enemy_definition() -> None:
+    raw = source_level().model_dump(by_alias=True)
+    action = raw["waves"][0]["fragments"][0]["actions"][0]
+    action["actionType"] = "PLAY_BGM"
+    action["key"] = "stage_theme"
+
+    _, diagnostics = normalize_level(SourceLevel.model_validate(raw), enemy_database())
+
+    assert not any("references enemy" in item for item in diagnostics)
+
+
+def test_missing_required_map_field_is_rejected() -> None:
+    raw = source_level().model_dump(by_alias=True)
+    del raw["mapData"]["map"]
+
+    with pytest.raises(ValidationError, match="map"):
+        SourceLevel.model_validate(raw)
+
+
+def test_unknown_map_tile_level_and_option_properties_are_preserved() -> None:
+    raw = source_level().model_dump(by_alias=True)
+    raw["unrecognizedLevelFlag"] = {"enabled": True}
+    raw["options"]["unrecognizedOption"] = "retained"
+    raw["options"]["configBlackBoard"] = {"battle_rule": 1}
+    raw["options"]["displayRestTime"] = False
+    raw["mapData"]["unrecognizedMapProperty"] = {"kind": "future"}
+    raw["mapData"]["tiles"][0]["unrecognizedTileProperty"] = [1, 2]
+    raw["routes"][0]["startPosition"]["unrecognizedCoordinateProperty"] = "kept"
+    raw["routes"][0]["spawnOffset"] = {
+        "x": 1.0,
+        "y": 2.0,
+        "unrecognizedVectorProperty": "kept",
+    }
+    raw["bgmEvent"] = "stage_bgm"
+    raw["environmentSe"] = "stage_ambience"
+    raw["randomSeed"] = 42
+
+    level, _ = normalize_level(SourceLevel.model_validate(raw), enemy_database())
+
+    assert level.map.additional_data["unrecognizedMapProperty"] == {"kind": "future"}
+    assert level.map.tiles[0].additional_data["unrecognizedTileProperty"] == [1, 2]
+    assert (
+        level.routes[0].start_position.additional_data["unrecognizedCoordinateProperty"]
+        == "kept"
+    )
+    assert (
+        level.routes[0].spawn_offset.additional_data["unrecognizedVectorProperty"]
+        == "kept"
+    )
+    assert level.rules.additional_data["unrecognizedOption"] == "retained"
+    assert "characterLimit" not in level.rules.additional_data
+    assert level.rules.additional_data["configBlackBoard"] == {"battle_rule": 1}
+    assert level.rules.additional_data["displayRestTime"] is False
+    assert level.unsupported_mechanics.additional_source_data[
+        "unrecognizedLevelFlag"
+    ] == {"enabled": True}
+    assert level.unsupported_mechanics.additional_source_data["bgmEvent"] == "stage_bgm"
+    assert level.unsupported_mechanics.additional_source_data["environmentSe"] == (
+        "stage_ambience"
+    )
+    assert level.unsupported_mechanics.additional_source_data["randomSeed"] == 42
+
+
+def test_nullable_and_empty_map_wave_and_mechanic_collections_are_distinct() -> None:
+    raw = source_level().model_dump(by_alias=True)
+    raw["mapData"]["map"] = None
+    raw["mapData"]["tiles"] = None
+    raw["routes"] = None
+    raw["extraRoutes"] = []
+    raw["waves"] = None
+    raw["tilesDisallowToLocate"] = None
+    raw["excludeCharIdList"] = []
+    raw["runes"] = None
+    raw["optionalRunes"] = []
+
+    null_level, _ = normalize_level(SourceLevel.model_validate(raw), enemy_database())
+
+    assert null_level.map.grid is None
+    assert null_level.map.tiles is None
+    assert null_level.routes is None
+    assert null_level.extra_routes == []
+    assert null_level.waves is None
+    assert null_level.restrictions is None
+    assert null_level.excluded_character_ids == []
+    assert null_level.unsupported_mechanics.runes is None
+    assert null_level.unsupported_mechanics.optional_runes == []
+
+    raw["mapData"]["map"] = []
+    raw["mapData"]["tiles"] = []
+    raw["routes"] = []
+    raw["waves"] = []
+    raw["tilesDisallowToLocate"] = []
+    raw["runes"] = []
+    empty_level, _ = normalize_level(SourceLevel.model_validate(raw), enemy_database())
+
+    assert empty_level.map.grid == []
+    assert empty_level.map.tiles == []
+    assert empty_level.routes == []
+    assert empty_level.waves == []
+    assert empty_level.restrictions == []
+    assert empty_level.unsupported_mechanics.runes == []
 
 
 def wrapped(value: object, defined: bool = True) -> dict:
