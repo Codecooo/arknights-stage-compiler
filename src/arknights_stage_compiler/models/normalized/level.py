@@ -2,6 +2,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
+from arknights_stage_compiler.models.normalized.enemy import (
+    EnemyDefinition,
+    UnresolvedEnemyReference,
+)
+
 
 class LevelRules(BaseModel):
     character_limit: int
@@ -55,6 +60,7 @@ class RouteCheckpoint(BaseModel):
     reach_offset: Vector2 | None = None
     randomize_reach_offset: bool
     reach_distance: float
+    additional_data: dict[str, Any] = {}
 
 
 class LevelRoute(BaseModel):
@@ -63,11 +69,12 @@ class LevelRoute(BaseModel):
     end_position: GridPosition | None = None
     spawn_random_range: Vector2 | None = None
     spawn_offset: Vector2 | None = None
-    checkpoints: list[RouteCheckpoint] = []
+    checkpoints: list[RouteCheckpoint] | None = None
     allow_diagonal_move: bool
     visit_every_tile_center: bool
     visit_every_node_center: bool
     visit_every_check_point: bool
+    additional_data: dict[str, Any] = {}
 
 
 class WaveAction(BaseModel):
@@ -90,11 +97,13 @@ class WaveAction(BaseModel):
     weight: int | None
     dont_block_wave: bool | None
     force_block_wave_in_branch: bool | None
+    additional_data: dict[str, Any] = {}
 
 
 class WaveFragment(BaseModel):
     pre_delay: float
     actions: list[WaveAction]
+    additional_data: dict[str, Any] = {}
 
 
 class LevelWave(BaseModel):
@@ -103,19 +112,7 @@ class LevelWave(BaseModel):
     max_time_waiting_for_next_wave: float
     fragments: list[WaveFragment]
     advanced_wave_tag: str | None = None
-
-
-class EnemyDefinition(BaseModel):
-    key: str
-    level: int
-    name: str | None = None
-    description: str | None = None
-    tags: list[str] = []
-    level_type: str | None = None
-    attributes: dict[str, Any] | None = None
-    skills: list[dict[str, Any]] = []
-    stage_overrides: dict[str, Any] | None = None
-    source: str
+    additional_data: dict[str, Any] = {}
 
 
 class UnsupportedMechanics(BaseModel):
@@ -136,10 +133,11 @@ class Level(BaseModel):
     map_id: str | None
     rules: LevelRules
     map: MapData
-    routes: list[LevelRoute] = []
-    extra_routes: list[LevelRoute] = []
+    routes: list[LevelRoute | None] | None = None
+    extra_routes: list[LevelRoute | None] | None = None
     waves: list[LevelWave] = []
     enemies: list[EnemyDefinition] = []
+    unresolved_enemies: list[UnresolvedEnemyReference] = []
     restrictions: list[Any] = []
     excluded_character_ids: list[str] = []
     unsupported_mechanics: UnsupportedMechanics

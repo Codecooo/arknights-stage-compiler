@@ -68,12 +68,25 @@ output/
 ```
 
 Each stage JSON contains a `schema_version`, normalized metadata, battle rules,
-map data, routes, waves, enemy references, restrictions, and explicitly marked
-unsupported raw mechanic data.
+map data, routes, waves, enemy profiles, restrictions, and explicitly marked
+unsupported raw mechanic data. Enemy profiles keep base and effective
+definitions separately, including source property presence and `m_defined`
+state for every enemy attribute. Matching `level.enemies` entries are retained
+as stage-inline profiles and their explicitly supplied non-null fields form
+part of the effective profile; null or absent inline values do not erase
+database values. A defined zero or false remains distinct from an undefined
+value. Nullable/empty skill, tag, checkpoint, and route arrays are preserved
+where the source exposes the distinction. Wave `route_index` values
+index positional slots in `routes`; null route slots are retained, and
+`extra_routes` remains a separate collection.
+For `useDb: false` references, `overwrittenData` is treated as a full stage-inline
+profile rather than as a database lookup.
+If both stage-inline and reference override data exist for one enemy, both are
+preserved and a diagnostic marks their precedence as unverified.
 
 The manifest contains:
 
-- normalized schema version;
+- normalized schema version (`2`);
 - compiler version;
 - local source Git revision when available;
 - every considered stage;

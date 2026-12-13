@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from arknights_stage_compiler.models.normalized.level import Level
 from arknights_stage_compiler.models.normalized.stage_metadata import StageMetadata
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 
 class Stage(BaseModel):

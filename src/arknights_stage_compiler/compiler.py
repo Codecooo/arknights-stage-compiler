@@ -13,13 +13,14 @@ from arknights_stage_compiler.models.source.source_stage_metadata import (
     SourceStageMetadata,
 )
 from arknights_stage_compiler.parser.normalizer import (
+    build_enemy_database_index,
     normalize_level,
     normalize_metadata,
 )
 from arknights_stage_compiler.source.repository import SourceRepository
 
 COMPILER_VERSION = "0.1.0"
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 
 @dataclass
@@ -105,6 +106,7 @@ class Compiler:
             )
 
         enemy_database = self.repository.load_enemy_database()
+        enemy_database_index = build_enemy_database_index(enemy_database)
 
         if stage_id is not None:
             if stage_id not in stages_data:
@@ -180,6 +182,7 @@ class Compiler:
                 )
                 continue
 
+            level_path: Path | None = None
             try:
                 level_path = self.repository.resolve_level_path(metadata.level_id)
                 if not level_path.is_file():
@@ -194,11 +197,12 @@ class Compiler:
                 raw_level = self.repository.load_level(metadata.level_id)
                 source_level = SourceLevel.model_validate(raw_level)
             except (FileNotFoundError, TypeError, ValueError, ValidationError) as exc:
+                source_path = level_path or Path(metadata.level_id)
                 results.append(
                     StageResult(
                         stage_id=actual_id,
                         status="failed",
-                        diagnostics=[f"Cannot parse battle level {level_path}: {exc}"],
+                        diagnostics=[f"Cannot parse battle level {source_path}: {exc}"],
                     )
                 )
                 continue
@@ -206,7 +210,8 @@ class Compiler:
             normalized_metadata = normalize_metadata(metadata)
             normalized_level, diagnostics = normalize_level(
                 source_level,
-                enemy_database,
+                enemy_database_index,
+                stage_id=metadata.stage_id,
             )
             stage = Stage(
                 metadata=normalized_metadata,

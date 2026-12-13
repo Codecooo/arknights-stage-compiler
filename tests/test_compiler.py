@@ -181,7 +181,7 @@ def test_compile_skips_story_and_missing_levels(tmp_path: Path) -> None:
     assert [stage.status for stage in manifest.stages] == ["skipped", "skipped"]
     assert (output / "manifest.json").is_file()
     data = json.loads((output / "manifest.json").read_text())
-    assert data["schema_version"] == "1"
+    assert data["schema_version"] == "2"
     assert len(data["stages"]) == 2
 
 
@@ -202,7 +202,7 @@ def test_fixture_compile_writes_stage_and_manifest(tmp_path: Path) -> None:
     assert (output / "stages" / "main_01.json").is_file()
 
     stage = json.loads((output / "stages" / "main_01.json").read_text())
-    assert stage["schema_version"] == "1"
+    assert stage["schema_version"] == "2"
     assert stage["metadata"]["id"] == "main_01"
     assert stage["level"]["map"]["grid"] == [[0]]
 

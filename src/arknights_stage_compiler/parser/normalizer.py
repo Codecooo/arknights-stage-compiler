@@ -1,9 +1,15 @@
+import re
 from typing import Any
 
-from pydantic import BaseModel
-
-from arknights_stage_compiler.models.normalized.level import (
+from arknights_stage_compiler.models.normalized.enemy import (
+    DefinedValue,
+    EnemyBlackboardEntry,
     EnemyDefinition,
+    EnemyProfile,
+    EnemySkill,
+    UnresolvedEnemyReference,
+)
+from arknights_stage_compiler.models.normalized.level import (
     GridPosition,
     Level,
     LevelRoute,
@@ -23,14 +29,289 @@ from arknights_stage_compiler.models.normalized.stage_metadata import (
     StageMetadata,
     UnlockCondition,
 )
+from arknights_stage_compiler.models.source.source_enemy import (
+    SourceDefinedValue,
+    SourceEnemyDatabase,
+    SourceEnemyDatabaseRecord,
+)
 from arknights_stage_compiler.models.source.source_level import SourceLevel
 from arknights_stage_compiler.models.source.source_stage_metadata import (
     SourceStageMetadata,
 )
 
+ENEMY_ATTRIBUTE_KEYS = (
+    "maxHp",
+    "atk",
+    "def",
+    "magicResistance",
+    "cost",
+    "blockCnt",
+    "moveSpeed",
+    "attackSpeed",
+    "baseAttackTime",
+    "respawnTime",
+    "hpRecoveryPerSec",
+    "spRecoveryPerSec",
+    "maxDeployCount",
+    "massLevel",
+    "baseForceLevel",
+    "tauntLevel",
+    "epDamageResistance",
+    "epResistance",
+    "damageHitratePhysical",
+    "damageHitrateMagical",
+    "epBreakRecoverSpeed",
+    "blockVolume",
+    "stunImmune",
+    "silenceImmune",
+    "sleepImmune",
+    "frozenImmune",
+    "levitateImmune",
+    "disarmedCombatImmune",
+    "fearedImmune",
+    "palsyImmune",
+    "attractImmune",
+    "teleportImmune",
+    "groundBoundImmune",
+)
 
-def _dump(model: BaseModel | None) -> dict[str, Any] | None:
-    return model.model_dump(by_alias=True) if model is not None else None
+ENEMY_PROFILE_FIELDS = {
+    "prefabKey": "prefab_key",
+    "name": "name",
+    "description": "description",
+    "applyWay": "apply_way",
+    "motion": "motion",
+    "enemyTags": "enemy_tags",
+    "lifePointReduce": "life_point_reduce",
+    "levelType": "level_type",
+    "rangeRadius": "range_radius",
+    "numOfExtraDrops": "num_of_extra_drops",
+    "viewRadius": "view_radius",
+    "notCountInTotal": "not_count_in_total",
+    "talentBlackboard": "talent_blackboard",
+    "skills": "skills",
+    "spData": "sp_data",
+}
+
+
+def _snake_case(value: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", value).lower()
+
+
+def _normalize_blackboard_entry(raw: dict[str, Any]) -> EnemyBlackboardEntry:
+    known = {"key", "value", "valueStr"}
+    return EnemyBlackboardEntry(
+        key=str(raw.get("key", "")),
+        value=raw.get("value"),
+        value_str=raw.get("valueStr"),
+        additional_data={key: value for key, value in raw.items() if key not in known},
+    )
+
+
+def _normalize_skill(raw: dict[str, Any]) -> EnemySkill:
+    known = {
+        "prefabKey",
+        "priority",
+        "cooldown",
+        "initCooldown",
+        "spCost",
+        "blackboard",
+    }
+    blackboard = raw.get("blackboard")
+    return EnemySkill(
+        prefab_key=raw.get("prefabKey"),
+        priority=raw.get("priority"),
+        cooldown=raw.get("cooldown"),
+        initial_cooldown=raw.get("initCooldown"),
+        sp_cost=raw.get("spCost"),
+        blackboard=(
+            [_normalize_blackboard_entry(entry) for entry in blackboard]
+            if isinstance(blackboard, list)
+            else None
+        ),
+        additional_data={key: value for key, value in raw.items() if key not in known},
+    )
+
+
+def _source_value(
+    source: dict[str, Any],
+    source_key: str,
+) -> DefinedValue:
+    if source_key not in source:
+        return DefinedValue(
+            source_present=False,
+            defined=None,
+            source_key=source_key,
+        )
+
+    raw = source[source_key]
+    if isinstance(raw, dict) and "m_defined" in raw:
+        is_defined = raw.get("m_defined")
+        if isinstance(is_defined, bool):
+            wrapper = SourceDefinedValue.model_validate(
+                {"m_defined": is_defined, "m_value": raw.get("m_value")}
+            )
+            return DefinedValue(
+                source_present=True,
+                defined=wrapper.m_defined,
+                value=wrapper.m_value if wrapper.m_defined else None,
+                source_key=source_key,
+            )
+    return DefinedValue(
+        source_present=True,
+        defined=None if raw is None else True,
+        value=raw,
+        source_key=source_key,
+    )
+
+
+def _profile_value(source: dict[str, Any], source_key: str) -> DefinedValue:
+    result = _source_value(source, source_key)
+    if not result.source_present or result.defined is False:
+        return result
+    value = result.value
+    if source_key in {"skills", "talentBlackboard"} and isinstance(value, list):
+        if source_key == "skills":
+            value = [_normalize_skill(item) for item in value if isinstance(item, dict)]
+        else:
+            value = [
+                _normalize_blackboard_entry(item)
+                for item in value
+                if isinstance(item, dict)
+            ]
+        result.value = value
+    return result
+
+
+def _enemy_profile(source: dict[str, Any]) -> EnemyProfile:
+    raw_attributes = source.get("attributes")
+    attributes_present = "attributes" in source
+    attribute_source = raw_attributes if isinstance(raw_attributes, dict) else {}
+    attribute_keys = dict.fromkeys(ENEMY_ATTRIBUTE_KEYS)
+    attribute_keys.update(attribute_source)
+    attributes = {
+        _snake_case(key): _source_value(attribute_source, key) for key in attribute_keys
+    }
+    profile_fields = {
+        model_name: _profile_value(source, source_name)
+        for source_name, model_name in ENEMY_PROFILE_FIELDS.items()
+    }
+    known_fields = {"attributes", *ENEMY_PROFILE_FIELDS}
+    additional_data = {
+        _snake_case(key): _profile_value(source, key)
+        for key in source
+        if key not in known_fields
+    }
+    return EnemyProfile(
+        attributes_present=attributes_present,
+        attributes=attributes,
+        additional_data=additional_data,
+        **profile_fields,
+    )
+
+
+def _apply_profile_overrides(
+    base: EnemyProfile,
+    overrides: EnemyProfile,
+    source_path: str | None = None,
+) -> tuple[EnemyProfile, list[str]]:
+    effective = base.model_copy(deep=True)
+    effective.attributes_present = (
+        base.attributes_present or overrides.attributes_present
+    )
+    applied: list[str] = []
+    for field_name in ENEMY_PROFILE_FIELDS.values():
+        override = getattr(overrides, field_name)
+        if override.source_present and override.defined is True:
+            setattr(effective, field_name, override.model_copy(deep=True))
+            applied.append(f"{source_path}.{field_name}" if source_path else field_name)
+
+    for key, override in overrides.attributes.items():
+        if override.source_present and override.defined is True:
+            effective.attributes[key] = override.model_copy(deep=True)
+            path = f"attributes.{key}"
+            applied.append(f"{source_path}.{path}" if source_path else path)
+
+    for key, override in overrides.additional_data.items():
+        if override.source_present and override.defined is True:
+            effective.additional_data[key] = override.model_copy(deep=True)
+            applied.append(f"{source_path}.{key}" if source_path else key)
+    return effective, applied
+
+
+class EnemyDatabaseIndex:
+    def __init__(
+        self,
+        records: dict[str, dict[int, SourceEnemyDatabaseRecord]],
+    ) -> None:
+        self.records = records
+
+
+def build_enemy_database_index(
+    raw_database: dict[str, Any],
+) -> EnemyDatabaseIndex:
+    database = SourceEnemyDatabase.model_validate(raw_database)
+    records = {
+        entry.key: {record.level: record for record in entry.value}
+        for entry in database.enemies
+    }
+    return EnemyDatabaseIndex(records)
+
+
+def _database_enemy(
+    enemy_id: str,
+    level: int,
+    database: EnemyDatabaseIndex,
+    raw_overrides: dict[str, Any] | None = None,
+    raw_inline_profile: Any = None,
+) -> tuple[EnemyDefinition | None, str | None]:
+    records = database.records.get(enemy_id)
+    if records is None:
+        return None, f"Enemy database has no entry for {enemy_id!r}"
+    record = records.get(level)
+    if record is None:
+        available = ", ".join(str(item) for item in sorted(records))
+        return (
+            None,
+            f"Enemy {enemy_id!r} has no level {level}; available levels: {available}",
+        )
+    base_profile = _enemy_profile(record.enemy_data)
+    stage_overrides = (
+        _enemy_profile(raw_overrides) if raw_overrides is not None else None
+    )
+    stage_inline_profile = (
+        _inline_enemy_profile(raw_inline_profile)
+        if raw_inline_profile is not None
+        else None
+    )
+    effective_profile = base_profile.model_copy(deep=True)
+    applied_overrides: list[str] = []
+    if stage_overrides is not None:
+        effective_profile, applied_overrides = _apply_profile_overrides(
+            base_profile,
+            stage_overrides,
+        )
+    if stage_inline_profile is not None:
+        effective_profile, inline_overrides = _apply_profile_overrides(
+            effective_profile,
+            stage_inline_profile,
+            "enemies",
+        )
+        applied_overrides.extend(inline_overrides)
+    return (
+        EnemyDefinition(
+            key=enemy_id,
+            origin="enemy_database",
+            source_path="enemy_database",
+            database_level=record.level,
+            base_profile=base_profile,
+            effective_profile=effective_profile,
+            stage_overrides=stage_overrides,
+            stage_inline_profile=stage_inline_profile,
+            applied_overrides=applied_overrides,
+        ),
+        None,
+    )
 
 
 def normalize_metadata(source: SourceStageMetadata) -> StageMetadata:
@@ -90,18 +371,25 @@ def _vector(value: Any) -> Vector2 | None:
     return Vector2(x=value.x, y=value.y)
 
 
-def _route(source: Any) -> LevelRoute:
-    checkpoints = [
-        RouteCheckpoint(
-            type=item.type,
-            time=item.time,
-            position=_grid_position(item.position),
-            reach_offset=_vector(item.reach_offset),
-            randomize_reach_offset=item.randomize_reach_offset,
-            reach_distance=item.reach_distance,
-        )
-        for item in source.checkpoints or []
-    ]
+def _route(source: Any) -> LevelRoute | None:
+    if source is None:
+        return None
+    checkpoints = (
+        [
+            RouteCheckpoint(
+                type=item.type,
+                time=item.time,
+                position=_grid_position(item.position),
+                reach_offset=_vector(item.reach_offset),
+                randomize_reach_offset=item.randomize_reach_offset,
+                reach_distance=item.reach_distance,
+                additional_data=item.model_extra or {},
+            )
+            for item in source.checkpoints
+        ]
+        if source.checkpoints is not None
+        else None
+    )
     return LevelRoute(
         motion_mode=source.motion_mode,
         start_position=_grid_position(source.start_position),
@@ -113,83 +401,68 @@ def _route(source: Any) -> LevelRoute:
         visit_every_tile_center=source.visit_every_tile_center,
         visit_every_node_center=source.visit_every_node_center,
         visit_every_check_point=source.visit_every_check_point,
+        additional_data=source.model_extra or {},
     )
 
 
-def _defined_value(value: Any) -> Any:
-    if isinstance(value, dict) and "m_defined" in value and "m_value" in value:
-        return value["m_value"] if value["m_defined"] else None
-    return value
+def _inline_enemy(source: Any) -> EnemyDefinition:
+    profile = _inline_enemy_profile(source)
+    return EnemyDefinition(
+        key=source.key,
+        origin="stage_inline",
+        source_path="enemies",
+        base_profile=profile,
+        effective_profile=profile.model_copy(deep=True),
+    )
 
 
-def _enemy_database_index(
-    enemy_database: dict[str, Any],
-) -> dict[str, list[dict[str, Any]]]:
-    records: dict[str, list[dict[str, Any]]] = {}
-    enemies = enemy_database.get("enemies")
-    if not isinstance(enemies, list):
-        return records
-    for record in enemies:
-        if not isinstance(record, dict):
-            continue
-        key = record.get("Key")
-        values = record.get("Value")
-        if isinstance(key, str) and isinstance(values, list):
-            records[key] = [value for value in values if isinstance(value, dict)]
-    return records
+def _inline_enemy_profile(source: Any) -> EnemyProfile:
+    return _enemy_profile(
+        source.model_dump(by_alias=True, exclude_unset=True, exclude={"key"})
+    )
 
 
-def _enemy_from_database(
+def _inline_reference_enemy(
     enemy_id: str,
-    level: int,
-    enemy_database_index: dict[str, list[dict[str, Any]]],
-) -> EnemyDefinition | None:
-    values = enemy_database_index.get(enemy_id)
-    if not values:
-        return None
-    selected = next(
-        (value for value in values if value.get("level") == level),
-        values[0] if len(values) == 1 else None,
+    raw_profile: dict[str, Any],
+    inline_profile: Any = None,
+) -> EnemyDefinition:
+    profile = _enemy_profile(raw_profile)
+    stage_inline_profile = (
+        _inline_enemy_profile(inline_profile) if inline_profile is not None else None
     )
-    if selected is None:
-        return None
-    enemy_data = selected.get("enemyData")
-    if not isinstance(enemy_data, dict):
-        return None
-    attributes = enemy_data.get("attributes")
-    normalized_attributes = (
-        {key: _defined_value(value) for key, value in attributes.items()}
-        if isinstance(attributes, dict)
-        else None
-    )
-    tags = enemy_data.get("enemyTags")
-    normalized_tags = (
-        [str(tag) for tag in _defined_value(tags)]
-        if isinstance(_defined_value(tags), list)
-        else []
-    )
-    skills = enemy_data.get("skills")
+    effective_profile = profile.model_copy(deep=True)
+    applied_overrides: list[str] = []
+    if stage_inline_profile is not None:
+        effective_profile, applied_overrides = _apply_profile_overrides(
+            effective_profile,
+            stage_inline_profile,
+            "enemies",
+        )
     return EnemyDefinition(
         key=enemy_id,
-        level=level,
-        name=_defined_value(enemy_data.get("name")),
-        description=_defined_value(enemy_data.get("description")),
-        tags=normalized_tags,
-        level_type=_defined_value(enemy_data.get("levelType")),
-        attributes=normalized_attributes,
-        skills=[skill for skill in skills if isinstance(skill, dict)]
-        if isinstance(skills, list)
-        else [],
-        source="enemy_database",
+        origin="stage_inline",
+        source_path="enemyDbRefs.overwrittenData",
+        base_profile=profile,
+        effective_profile=effective_profile,
+        stage_inline_profile=stage_inline_profile,
+        applied_overrides=applied_overrides,
     )
 
 
 def normalize_level(
     source: SourceLevel,
-    enemy_database: dict[str, Any] | None = None,
+    enemy_database: dict[str, Any] | EnemyDatabaseIndex | None = None,
+    stage_id: str | None = None,
 ) -> tuple[Level, list[str]]:
     diagnostics: list[str] = []
-    database_index = _enemy_database_index(enemy_database or {})
+    database_index = (
+        enemy_database
+        if isinstance(enemy_database, EnemyDatabaseIndex)
+        else build_enemy_database_index(enemy_database)
+        if enemy_database is not None
+        else EnemyDatabaseIndex({})
+    )
 
     tiles = [
         MapTile(
@@ -205,40 +478,84 @@ def normalize_level(
     ]
 
     enemies: list[EnemyDefinition] = []
+    unresolved_enemies: list[UnresolvedEnemyReference] = []
+    inline_enemies = {enemy.key: enemy for enemy in source.enemies or []}
     for ref in source.enemy_db_refs or []:
         if not ref.use_db:
-            diagnostics.append(
-                f"Enemy reference {ref.id} is stage-inline data; database resolution was skipped"
-            )
+            inline = inline_enemies.get(ref.id)
+            if ref.overwritten_data is not None:
+                if inline is not None:
+                    diagnostics.append(
+                        f"Stage {stage_id or '<unknown>'}: enemy {ref.id!r} has both "
+                        "enemyDbRefs.overwrittenData and enemies definitions; both "
+                        "are preserved, with enemies applied last because source "
+                        "precedence is not verified"
+                    )
+                enemies.append(
+                    _inline_reference_enemy(
+                        ref.id,
+                        ref.overwritten_data,
+                        inline,
+                    )
+                )
+            elif inline is None:
+                reason = "Stage-inline enemy reference has no matching level enemy"
+                unresolved_enemies.append(
+                    UnresolvedEnemyReference(
+                        key=ref.id,
+                        requested_level=ref.level,
+                        origin="stage_inline",
+                        reason=reason,
+                    )
+                )
+                diagnostics.append(
+                    f"Stage {stage_id or '<unknown>'}: {reason}: {ref.id}"
+                )
+            else:
+                enemies.append(_inline_enemy(inline))
             continue
-        enemy = _enemy_from_database(ref.id, ref.level, database_index)
+
+        enemy, error = _database_enemy(
+            ref.id,
+            ref.level,
+            database_index,
+            ref.overwritten_data,
+            inline_enemies.get(ref.id),
+        )
         if enemy is None:
-            diagnostics.append(
-                f"Enemy reference unresolved: id={ref.id}, level={ref.level}"
+            reason = error or "Unknown enemy database resolution failure"
+            unresolved_enemies.append(
+                UnresolvedEnemyReference(
+                    key=ref.id,
+                    requested_level=ref.level,
+                    origin="enemy_database",
+                    reason=reason,
+                )
             )
+            diagnostics.append(f"Stage {stage_id or '<unknown>'}: {reason}")
             continue
-        if ref.overwritten_data:
-            enemy.stage_overrides = ref.overwritten_data
+        if ref.overwritten_data is not None and ref.id in inline_enemies:
+            diagnostics.append(
+                f"Stage {stage_id or '<unknown>'}: enemy {ref.id!r} has both "
+                "enemyDbRefs.overwrittenData and enemies definitions; both are "
+                "preserved, with enemies applied last because source precedence "
+                "is not verified"
+            )
         enemies.append(enemy)
 
     for inline in source.enemies or []:
-        enemies.append(
-            EnemyDefinition(
-                key=inline.key,
-                level=0,
-                name=inline.name,
-                description=inline.description,
-                tags=inline.enemy_tags or [],
-                level_type=inline.level_type,
-                attributes=inline.attributes,
-                skills=inline.skills or [],
-                source="inline",
+        if not any(
+            enemy.key == inline.key
+            and (
+                enemy.stage_inline_profile is not None or enemy.source_path == "enemies"
             )
-        )
+            for enemy in enemies
+        ):
+            enemies.append(_inline_enemy(inline))
 
-    enemies.sort(key=lambda enemy: (enemy.key, enemy.level))
+    enemies.sort(key=lambda enemy: (enemy.key, enemy.database_level or -1))
 
-    tile_count = len(source.map_data.tiles)
+    tile_count = len(source.map_data.tiles or [])
     for row_index, row in enumerate(source.map_data.map or []):
         for col_index, tile_index in enumerate(row):
             if tile_index < 0 or tile_index >= tile_count:
@@ -246,18 +563,31 @@ def normalize_level(
                     f"Map grid [{row_index}][{col_index}] references missing tile index {tile_index}"
                 )
 
-    routes = [_route(route) for route in source.routes or [] if route is not None]
-    extra_routes = [
-        _route(route) for route in source.extra_routes or [] if route is not None
-    ]
+    routes = (
+        [_route(route) for route in source.routes]
+        if source.routes is not None
+        else None
+    )
+    extra_routes = (
+        [_route(route) for route in source.extra_routes]
+        if source.extra_routes is not None
+        else None
+    )
+    route_slot_count = len(source.routes) if source.routes is not None else 0
+    extra_route_slot_count = (
+        len(source.extra_routes) if source.extra_routes is not None else 0
+    )
     for wave_index, wave in enumerate(source.waves or []):
         for fragment_index, fragment in enumerate(wave.fragments):
             for action_index, action in enumerate(fragment.actions):
-                if action.route_index < 0 or action.route_index >= len(routes):
+                if action.route_index < 0 or action.route_index >= route_slot_count:
                     diagnostics.append(
-                        "Wave "
-                        f"{wave_index}/{fragment_index}/{action_index} route_index "
-                        f"{action.route_index} is out of range"
+                        f"Stage {stage_id or '<unknown>'}: wave {wave_index}, "
+                        f"fragment {fragment_index}, action {action_index} "
+                        f"references route index {action.route_index}; "
+                        f"routes has {route_slot_count} slots and "
+                        f"extraRoutes has {extra_route_slot_count} slots"
+                        ". routeIndex is validated against routes only"
                     )
 
     raw_runes = [rune.model_dump(by_alias=True) for rune in source.runes or []]
@@ -339,13 +669,16 @@ def normalize_level(
                             force_block_wave_in_branch=(
                                 action.force_block_wave_in_branch
                             ),
+                            additional_data=action.model_extra or {},
                         )
                         for action in fragment.actions
                     ],
+                    additional_data=fragment.model_extra or {},
                 )
                 for fragment in wave.fragments
             ],
             advanced_wave_tag=wave.advanced_wave_tag,
+            additional_data=wave.model_extra or {},
         )
         for wave in source.waves or []
     ]
@@ -382,6 +715,7 @@ def normalize_level(
         extra_routes=extra_routes,
         waves=waves,
         enemies=enemies,
+        unresolved_enemies=unresolved_enemies,
         restrictions=source.tiles_disallow_to_locate or [],
         excluded_character_ids=source.exclude_char_id_list or [],
         unsupported_mechanics=unsupported,
