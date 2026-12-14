@@ -88,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
             if stage.status in {"partial", "unsupported", "failed", "skipped"}:
                 reason = "; ".join(stage.diagnostics or [])
                 print(f"{stage.stage_id}: {stage.status}: {reason}", file=sys.stderr)
+        operator_failed = False
         if manifest.operators:
             operator_counts = {
                 status: sum(
@@ -103,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"skipped={operator_counts['skipped']} "
                 f"failed={operator_counts['failed']}"
             )
+            operator_failed = operator_counts["failed"] > 0
             for operator in manifest.operators:
                 if operator.status in {"partial", "failed"}:
                     reason = "; ".join(operator.diagnostics or [])
@@ -110,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
                         f"{operator.operator_id}: {operator.status}: {reason}",
                         file=sys.stderr,
                     )
-        return 1 if counts["failed"] or counts["unsupported"] else 0
+        return 1 if counts["failed"] or counts["unsupported"] or operator_failed else 0
 
     parser.print_help(sys.stderr)
     return 2

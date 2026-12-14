@@ -145,39 +145,15 @@ class Compiler:
             raw_skills = self.repository.load_skill_table()
         except (FileNotFoundError, TypeError, ValueError) as exc:
             diagnostics = [f"Operator catalog unavailable: {exc}"]
-            if self.skip_remote_assets:
-                hella_status = "skipped"
-                hella_diagnostics = [
+            hella = self._empty_asset_resolution(
+                status="skipped" if self.skip_remote_assets else "unresolved",
+                diagnostic=(
                     "HellaAssets remote resolution skipped by --skip-remote-assets"
-                ]
-                hella: HellaAssetsResolution = HellaAssetsResolution(
-                    repository="HellaOrg/HellaAssets",
-                    default_branch=None,
-                    commit_sha=None,
-                    avatar_path="operator/avatars",
-                    skill_path="operator/skills",
-                    avatar_names=set(),
-                    skill_names=set(),
-                    status=hella_status,
-                    diagnostics=hella_diagnostics,
-                )
-            else:
-                hella = HellaAssetsResolution(
-                    repository="HellaOrg/HellaAssets",
-                    default_branch=None,
-                    commit_sha=None,
-                    avatar_path="operator/avatars",
-                    skill_path="operator/skills",
-                    avatar_names=set(),
-                    skill_names=set(),
-                    status="not_attempted",
-                    diagnostics=[
-                        (
-                            "HellaAssets remote resolution not attempted because "
-                            "operator source tables are unavailable"
-                        )
-                    ],
-                )
+                    if self.skip_remote_assets
+                    else "HellaAssets remote resolution not attempted because "
+                    "operator source tables are unavailable"
+                ),
+            )
             return results, {
                 "repository": hella.repository,
                 "default_branch": hella.default_branch,
@@ -185,117 +161,123 @@ class Compiler:
                 "avatar_directory": hella.avatar_path,
                 "skill_directory": hella.skill_path,
                 "resolution_status": hella.status,
-                "resolved_avatar_count": 0,
-                "missing_avatar_count": 0,
-                "resolved_skill_icon_count": 0,
-                "missing_skill_icon_count": 0,
+                "avatar_listing_status": hella.avatar_status,
+                "skill_listing_status": hella.skill_status,
+                "avatars": self._empty_asset_counts(),
+                "skill_icons": self._empty_asset_counts(),
+                "considered_operator_count": 0,
+                "operator_status_counts": {},
                 "diagnostics": [*diagnostics, *hella.diagnostics],
             }
 
-        hella: HellaAssetsResolution
         if self.skip_remote_assets:
-            hella = HellaAssetsResolution(
-                repository="HellaOrg/HellaAssets",
-                default_branch=None,
-                commit_sha=None,
-                avatar_path="operator/avatars",
-                skill_path="operator/skills",
-                avatar_names=set(),
-                skill_names=set(),
+            hella = self._empty_asset_resolution(
                 status="skipped",
-                diagnostics=[
-                    "HellaAssets remote resolution skipped by --skip-remote-assets"
-                ],
+                diagnostic="HellaAssets remote resolution skipped by "
+                "--skip-remote-assets",
             )
         else:
             hella = HellaAssetsResolver(ref=self.hella_assets_ref).resolve()
 
-        operators, operator_ids, skipped_ids, normalize_diagnostics = (
+        operators, _operator_ids, skipped_ids, normalize_diagnostics = (
             normalize_operators(
                 raw_characters,
                 raw_skills,
                 avatar_names=hella.avatar_names,
                 skill_names=hella.skill_names,
                 asset_commit=hella.commit_sha,
+                avatar_listing_status=hella.avatar_status,
+                skill_listing_status=hella.skill_status,
             )
         )
 
         output_root = self.output_root / "operators"
-        resolved_avatar_count = 0
-        missing_avatar_count = 0
-        resolved_skill_icon_count = 0
-        missing_skill_icon_count = 0
-        operator_diagnostics: dict[str, list[str]] = {
-            operator_id: [] for operator_id in operator_ids
+        results_by_id: dict[str, OperatorResult] = {}
+        skipped_set = set(skipped_ids)
+        diagnostics_by_id: dict[str, list[str]] = {
+            str(operator_id): [] for operator_id in raw_characters
         }
-
         for diagnostic in normalize_diagnostics:
-            for operator_id in operator_ids:
+            for operator_id, _ in diagnostics_by_id.items():
                 if diagnostic.startswith(
                     (f"Operator {operator_id}:", f"Operator {operator_id},")
                 ):
-                    if operator_id in operator_diagnostics:
-                        operator_diagnostics[operator_id].append(diagnostic)
+                    diagnostics_by_id[operator_id].append(diagnostic)
                     break
 
         for operator in operators:
-            if operator.assets.avatar_url:
-                resolved_avatar_count += 1
-            else:
-                missing_avatar_count += 1
-            resolved_skill_icon_count += sum(
-                skill.icon_url is not None for skill in operator.skills
-            )
-            missing_skill_icon_count += sum(
-                skill.icon_url is None for skill in operator.skills
-            )
-
-            diagnostics = list(operator_diagnostics.get(operator.operator_id, []))
-            if hella.status == "skipped" or hella.status == "partial":
-                diagnostics.extend(hella.diagnostics)
-
-            status = "partial" if diagnostics else "complete"
-            filename = safe_operator_filename(operator.operator_id)
+            diagnostics = diagnostics_by_id[operator.operator_id]
+            try:
+                filename = safe_operator_filename(operator.operator_id)
+            except ValueError as exc:
+                results_by_id[operator.operator_id] = OperatorResult(
+                    operator_id=operator.operator_id,
+                    status="failed",
+                    diagnostics=[f"Operator {operator.operator_id}: {exc}"],
+                )
+                continue
             output_path = output_root / filename
             sha256 = write_json_atomic(
                 output_path,
                 operator.model_dump(mode="json", by_alias=True),
             )
-            relative_output = output_path.relative_to(self.output_root).as_posix()
-            results.append(
-                OperatorResult(
-                    operator_id=operator.operator_id,
-                    status=status,
-                    output=relative_output,
-                    sha256=sha256,
-                    diagnostics=diagnostics,
-                )
+            results_by_id[operator.operator_id] = OperatorResult(
+                operator_id=operator.operator_id,
+                status="partial" if diagnostics else "complete",
+                output=output_path.relative_to(self.output_root).as_posix(),
+                sha256=sha256,
+                diagnostics=diagnostics or None,
             )
 
-        for operator_id in skipped_ids:
-            results.append(
-                OperatorResult(
+        for operator_id in raw_characters:
+            operator_id = str(operator_id)
+            if operator_id in results_by_id:
+                continue
+            if operator_id in skipped_set:
+                diagnostic = next(
+                    (
+                        item
+                        for item in diagnostics_by_id[operator_id]
+                        if "skipped non-operator record" in item
+                    ),
+                    f"Operator {operator_id}: skipped non-operator record",
+                )
+                results_by_id[operator_id] = OperatorResult(
                     operator_id=operator_id,
                     status="skipped",
-                    diagnostics=[
-                        next(
-                            (
-                                item
-                                for item in normalize_diagnostics
-                                if item.startswith(f"Operator {operator_id}:")
-                            ),
-                            f"Operator {operator_id}: skipped as a non-operator record",
-                        )
-                    ],
+                    diagnostics=[diagnostic],
                 )
+                continue
+            diagnostics = diagnostics_by_id[operator_id] or [
+                f"Operator {operator_id}: malformed source record"
+            ]
+            results_by_id[operator_id] = OperatorResult(
+                operator_id=operator_id,
+                status="failed",
+                diagnostics=diagnostics,
             )
 
-        manifest_diagnostics = list(hella.diagnostics)
-        manifest_diagnostics.extend(
-            diagnostic
-            for diagnostic in normalize_diagnostics
-            if not diagnostic.startswith("Operator ")
+        results = [results_by_id[str(operator_id)] for operator_id in raw_characters]
+        avatar_counts = self._count_assets(
+            (operator.assets.avatar_url for operator in operators),
+            hella.avatar_status,
         )
+        skill_counts = self._count_assets(
+            (skill.icon_url for operator in operators for skill in operator.skills),
+            hella.skill_status,
+        )
+        status_counts = {
+            status: sum(result.status == status for result in results)
+            for status in ("complete", "partial", "skipped", "failed")
+        }
+        manifest_diagnostics = [
+            *hella.diagnostics,
+            *(
+                diagnostic
+                for diagnostic in normalize_diagnostics
+                if not diagnostic.startswith("Operator ")
+            ),
+        ]
         return results, {
             "repository": hella.repository,
             "default_branch": hella.default_branch,
@@ -303,12 +285,57 @@ class Compiler:
             "avatar_directory": hella.avatar_path,
             "skill_directory": hella.skill_path,
             "resolution_status": hella.status,
-            "resolved_avatar_count": resolved_avatar_count,
-            "missing_avatar_count": missing_avatar_count,
-            "resolved_skill_icon_count": resolved_skill_icon_count,
-            "missing_skill_icon_count": missing_skill_icon_count,
+            "avatar_listing_status": hella.avatar_status,
+            "skill_listing_status": hella.skill_status,
+            "avatars": avatar_counts,
+            "skill_icons": skill_counts,
+            "resolved_avatar_count": avatar_counts["resolved_count"],
+            "missing_avatar_count": avatar_counts["verified_missing_count"],
+            "resolved_skill_icon_count": skill_counts["resolved_count"],
+            "missing_skill_icon_count": skill_counts["verified_missing_count"],
+            "considered_operator_count": len(raw_characters),
+            "operator_status_counts": status_counts,
             "diagnostics": manifest_diagnostics,
         }
+
+    @staticmethod
+    def _empty_asset_resolution(
+        *, status: str, diagnostic: str
+    ) -> HellaAssetsResolution:
+        listing_status = "skipped" if status == "skipped" else "unresolved"
+        return HellaAssetsResolution(
+            repository="HellaOrg/HellaAssets",
+            default_branch=None,
+            commit_sha=None,
+            avatar_path="operator/avatars",
+            skill_path="operator/skills",
+            avatar_names=set(),
+            skill_names=set(),
+            avatar_status=listing_status,
+            skill_status=listing_status,
+            status=status,
+            diagnostics=[diagnostic],
+        )
+
+    @staticmethod
+    def _empty_asset_counts() -> dict[str, int]:
+        return {
+            "resolved_count": 0,
+            "verified_missing_count": 0,
+            "unresolved_count": 0,
+        }
+
+    @staticmethod
+    def _count_assets(urls, listing_status: str) -> dict[str, int]:
+        counts = Compiler._empty_asset_counts()
+        for url in urls:
+            if url is not None:
+                counts["resolved_count"] += 1
+            elif listing_status == "complete":
+                counts["verified_missing_count"] += 1
+            else:
+                counts["unresolved_count"] += 1
+        return counts
 
     def compile(self, stage_id: str | None = None) -> Manifest:
         stage_table = self.repository.load_stage_table()

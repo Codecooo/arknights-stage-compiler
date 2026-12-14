@@ -142,17 +142,24 @@ Each operator document contains:
 Normal ranks and mastery ranks are derived from ordered skill levels and the
 character skill reference's `levelUpCostCond`. The source skill-level array
 is not assumed to contain exactly seven normal ranks and three masteries.
+Unavailable artwork is represented by JSON `null` in `assets.avatar_url` or
+`icon_url`; this does not change operator or skill validity. Flutter displays
+its built-in generic operator/skill placeholder for those null values. The
+compiler never bundles or fabricates placeholder images.
 
 ## Remote HellaAssets metadata
 
-HellaAssets images remain remote. The compiler uses only GitHub REST API
-metadata: repository metadata, the selected ref's commit SHA, and paginated
-listings for `operator/avatars/` and `operator/skills/`. It does not clone
-HellaAssets, request raw image bodies, create an `assets/` directory, or save
-image files.
+HellaAssets images remain remote. The compiler uses GitHub REST API JSON
+metadata only: repository metadata, the selected ref's commit and root tree,
+then Git Trees traversal from the root to `operator/avatars/` and
+`operator/skills/`. Each target subtree is fetched recursively and accepted
+only when GitHub reports `truncated: false`. A truncated or failed directory
+is reported as unverified, never as a complete index. The compiler does not
+clone HellaAssets, use Contents API pagination, request raw image bodies,
+create an `assets/` directory, or save image files.
 
 The repository default branch is discovered at compile time. A full commit
-SHA is resolved and used to construct immutable URLs in this form:
+full commit SHA is resolved and used to construct immutable URLs in this form:
 
 ```text
 https://raw.githubusercontent.com/HellaOrg/HellaAssets/<commit-sha>/<path>
@@ -162,16 +169,30 @@ Avatars are emitted only for the exact
 `operator/avatars/<operator_id>.png` filename. Suffixes such as `_2`, skin,
 test, or epoque variants are never fallback avatars.
 
-Skill icon URLs are emitted only for exact filenames derived from resolved
-source skill IDs, in the verified form
-`operator/skills/skill_icon_<skill_id>.png`, and only when that exact file
-exists in the remote directory index. Kengxxiao skill metadata does not expose
-an assumed icon field in the observed records, so no guessed mapping is used.
-Missing images or API failures leave URLs null and add diagnostics.
+Skill icon URLs are emitted only when the exact blob
+`operator/skills/skill_icon_<skill_id>.png` exists in a complete tree listing.
+The compiler makes no per-operator or per-skill requests and never fabricates
+an image URL.
 
-The manifest records HellaAssets repository identity, default branch,
-immutable commit SHA, directory paths, resolution status, resolved/missing
-avatar and skill-icon counts, and concise network diagnostics.
+Missing or unverified images do not invalidate otherwise valid operators or
+skills. The JSON URL fields are explicitly `null` when the exact blob is
+missing, lookup is skipped, or metadata cannot be verified. Flutter should
+render its built-in generic operator placeholder for a null
+`assets.avatar_url`, and its built-in generic skill placeholder for a null
+`icon_url`; placeholder rendering belongs to the UI, not this compiler.
+
+The manifest records HellaAssets repository identity, default branch, full
+immutable commit SHA, directory listing statuses and diagnostics. Per asset
+type it distinguishes `resolved_count` (exact blob found),
+`verified_missing_count` (complete listing confirms absence), and
+`unresolved_count` (lookup skipped, failed, or incomplete/truncated). A failure
+in one directory does not discard verified results from the other.
+
+HTTP errors include status and, when available, GitHub's API message,
+`X-RateLimit-Remaining`, `X-RateLimit-Reset`, and `Retry-After`. A 403 is
+identified as rate limiting only when response evidence supports that
+classification; other 403 responses are reported as request denied. An
+optional `GITHUB_TOKEN` may increase API limits.
 
 ## Status meanings
 

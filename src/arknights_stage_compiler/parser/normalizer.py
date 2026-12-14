@@ -833,7 +833,18 @@ def normalize_operators(
     avatar_names: set[str] | None = None,
     skill_names: set[str] | None = None,
     asset_commit: str | None = None,
+    avatar_listing_status: str | None = None,
+    skill_listing_status: str | None = None,
 ) -> tuple[list[Operator], list[str], list[str], list[str]]:
+    avatar_listing_status = avatar_listing_status or (
+        "complete" if avatar_names is not None else "unresolved"
+    )
+    skill_listing_status = skill_listing_status or (
+        "complete" if skill_names is not None else "unresolved"
+    )
+    full_commit = asset_commit is not None and re.fullmatch(
+        r"[0-9a-fA-F]{40}", asset_commit
+    )
     character_entries: list[tuple[str, SourceCharacter]] = []
     diagnostics: list[str] = []
     operator_ids: list[str] = []
@@ -928,27 +939,27 @@ def normalize_operators(
                     )
                 )
 
-            if raw_skill is None:
+            if source_skill is None:
                 diagnostics.append(
                     f"Operator {operator_id}, skill {skill_id}: "
-                    "skill ID is unresolved in skill_table.json"
+                    "skill ID is unresolved or invalid in skill_table.json"
                 )
             first_level = (levels or [None])[0]
             name = first_level.name if first_level is not None else None
             description = first_level.description if first_level is not None else None
 
             icon_url: str | None = None
-            if skill_names is not None and asset_commit:
+            if (
+                skill_names is not None
+                and skill_listing_status == "complete"
+                and full_commit
+            ):
                 candidate = f"skill_icon_{skill_id}.png"
                 if candidate in skill_names:
                     icon_url = (
                         "https://raw.githubusercontent.com/HellaOrg/HellaAssets/"
-                        f"{asset_commit}/operator/skills/{quote(candidate, safe='')}"
-                    )
-                else:
-                    diagnostics.append(
-                        f"Operator {operator_id}, skill {skill_id}: "
-                        f"HellaAssets skill icon missing: {candidate}"
+                        f"{asset_commit.lower()}/operator/skills/"
+                        f"{quote(candidate, safe='')}"
                     )
 
             unlock = source_skill_ref.unlock_cond
@@ -969,17 +980,17 @@ def normalize_operators(
             )
 
         avatar_url: str | None = None
-        if avatar_names is not None and asset_commit:
+        if (
+            avatar_names is not None
+            and avatar_listing_status == "complete"
+            and full_commit
+        ):
             avatar_name = f"{operator_id}.png"
             if avatar_name in avatar_names:
                 avatar_url = (
                     "https://raw.githubusercontent.com/HellaOrg/HellaAssets/"
-                    f"{asset_commit}/operator/avatars/{quote(avatar_name, safe='')}"
-                )
-            else:
-                diagnostics.append(
-                    f"Operator {operator_id}: exact HellaAssets avatar missing "
-                    f"{avatar_name}"
+                    f"{asset_commit.lower()}/operator/avatars/"
+                    f"{quote(avatar_name, safe='')}"
                 )
 
         operators.append(
