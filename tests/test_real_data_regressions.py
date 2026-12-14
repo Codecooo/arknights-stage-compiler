@@ -23,7 +23,11 @@ HAS_GAME_DATA = (
 
 
 def _compile_stage(stage_id: str, output_root: Path) -> tuple[dict, list[str]]:
-    manifest = Compiler(GAME_DATA_ROOT, output_root).compile(stage_id)
+    manifest = Compiler(
+        GAME_DATA_ROOT,
+        output_root,
+        skip_remote_assets=True,
+    ).compile(stage_id)
     result = manifest.stages[0]
     assert result.output is not None
     stage = json.loads((output_root / result.output).read_text(encoding="utf-8"))

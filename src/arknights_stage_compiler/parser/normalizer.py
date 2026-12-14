@@ -1,5 +1,8 @@
 import re
 from typing import Any
+from urllib.parse import quote
+
+from pydantic import ValidationError
 
 from arknights_stage_compiler.models.normalized.enemy import (
     DefinedValue,
@@ -23,6 +26,15 @@ from arknights_stage_compiler.models.normalized.level import (
     WaveAction,
     WaveFragment,
 )
+from arknights_stage_compiler.models.normalized.operator import (
+    MasteryRank,
+    Operator,
+    OperatorAssets,
+    OperatorPhase,
+    OperatorSkill,
+    SkillRank,
+    SkillUnlock,
+)
 from arknights_stage_compiler.models.normalized.stage_metadata import (
     ExtraCondition,
     ExtraStageInfo,
@@ -35,6 +47,10 @@ from arknights_stage_compiler.models.source.source_enemy import (
     SourceEnemyDatabaseRecord,
 )
 from arknights_stage_compiler.models.source.source_level import SourceLevel
+from arknights_stage_compiler.models.source.source_operator import (
+    SourceCharacter,
+    SourceSkill,
+)
 from arknights_stage_compiler.models.source.source_stage_metadata import (
     SourceStageMetadata,
 )
@@ -788,3 +804,206 @@ def normalize_level(
         unsupported_mechanics=unsupported,
     )
     return level, diagnostics
+
+
+PLAYABLE_PROFESSIONS = {
+    "WARRIOR",
+    "SNIPER",
+    "TANK",
+    "MEDIC",
+    "SUPPORT",
+    "CASTER",
+    "SPECIAL",
+    "PIONEER",
+}
+DEPLOYABLE_POSITIONS = {"MELEE", "RANGED", "ALL"}
+
+
+def is_playable_operator(character: SourceCharacter) -> bool:
+    return (
+        character.profession in PLAYABLE_PROFESSIONS
+        and character.position in DEPLOYABLE_POSITIONS
+        and bool(character.phases)
+    )
+
+
+def normalize_operators(
+    raw_characters: dict[str, Any],
+    raw_skills: dict[str, Any],
+    avatar_names: set[str] | None = None,
+    skill_names: set[str] | None = None,
+    asset_commit: str | None = None,
+) -> tuple[list[Operator], list[str], list[str], list[str]]:
+    character_entries: list[tuple[str, SourceCharacter]] = []
+    diagnostics: list[str] = []
+    operator_ids: list[str] = []
+    skipped_ids: list[str] = []
+
+    for operator_id, raw_character in raw_characters.items():
+        if not isinstance(raw_character, dict):
+            diagnostics.append(
+                f"Operator {operator_id}: character record is not a JSON object"
+            )
+            continue
+        try:
+            character = SourceCharacter.model_validate(raw_character)
+        except ValidationError as exc:
+            diagnostics.append(
+                f"Operator {operator_id}: invalid character record: {exc}"
+            )
+            continue
+        if not is_playable_operator(character):
+            skipped_ids.append(str(operator_id))
+            diagnostics.append(
+                f"Operator {operator_id}: skipped non-operator record "
+                f"(profession={character.profession!r}, "
+                f"position={character.position!r}, "
+                f"phases={len(character.phases)})"
+            )
+            continue
+        character_entries.append((str(operator_id), character))
+
+    operators: list[Operator] = []
+    for operator_id, character in character_entries:
+        rarity_match = re.fullmatch(r"TIER_(\d+)", character.rarity)
+        if rarity_match:
+            rarity = int(rarity_match.group(1))
+        else:
+            rarity = -1
+            diagnostics.append(
+                f"Operator {operator_id}: unmapped rarity {character.rarity!r}"
+            )
+
+        skills: list[OperatorSkill] = []
+        for skill_index, source_skill_ref in enumerate(character.skills or [], start=1):
+            skill_id = source_skill_ref.skill_id
+            raw_skill = raw_skills.get(skill_id)
+            source_skill: SourceSkill | None = None
+            if isinstance(raw_skill, dict):
+                try:
+                    source_skill = SourceSkill.model_validate(raw_skill)
+                except ValidationError as exc:
+                    diagnostics.append(
+                        f"Operator {operator_id}, skill {skill_id}: "
+                        f"invalid skill record: {exc}"
+                    )
+
+            levels = source_skill.levels if source_skill is not None else None
+            mastery_count = len(source_skill_ref.level_up_cost_cond or [])
+            normal_count = (
+                max(len(levels or []) - mastery_count, 0) if levels is not None else 0
+            )
+            normal_ranks: list[SkillRank] = []
+            mastery_ranks: list[MasteryRank] = []
+            for rank_index in range(normal_count):
+                level = levels[rank_index] if levels is not None else None
+                normal_ranks.append(
+                    SkillRank(
+                        rank_index=rank_index + 1,
+                        name=level.name if level is not None else None,
+                        description=level.description if level is not None else None,
+                    )
+                )
+            for mastery_index in range(mastery_count):
+                level_index = normal_count + mastery_index
+                level = (
+                    levels[level_index]
+                    if levels and level_index < len(levels)
+                    else None
+                )
+                cost = (source_skill_ref.level_up_cost_cond or [])[mastery_index]
+                unlock = (
+                    SkillUnlock(
+                        phase=cost.unlock_cond.phase, level=cost.unlock_cond.level
+                    )
+                    if cost.unlock_cond is not None
+                    else None
+                )
+                mastery_ranks.append(
+                    MasteryRank(
+                        mastery_index=mastery_index + 1,
+                        name=level.name if level is not None else None,
+                        description=level.description if level is not None else None,
+                        unlock=unlock,
+                    )
+                )
+
+            if raw_skill is None:
+                diagnostics.append(
+                    f"Operator {operator_id}, skill {skill_id}: "
+                    "skill ID is unresolved in skill_table.json"
+                )
+            first_level = (levels or [None])[0]
+            name = first_level.name if first_level is not None else None
+            description = first_level.description if first_level is not None else None
+
+            icon_url: str | None = None
+            if skill_names is not None and asset_commit:
+                candidate = f"skill_icon_{skill_id}.png"
+                if candidate in skill_names:
+                    icon_url = (
+                        "https://raw.githubusercontent.com/HellaOrg/HellaAssets/"
+                        f"{asset_commit}/operator/skills/{quote(candidate, safe='')}"
+                    )
+                else:
+                    diagnostics.append(
+                        f"Operator {operator_id}, skill {skill_id}: "
+                        f"HellaAssets skill icon missing: {candidate}"
+                    )
+
+            unlock = source_skill_ref.unlock_cond
+            skills.append(
+                OperatorSkill(
+                    skill_index=skill_index,
+                    skill_id=skill_id,
+                    name=name,
+                    description=description,
+                    unlock=SkillUnlock(
+                        phase=unlock.phase,
+                        level=unlock.level,
+                    ),
+                    normal_ranks=normal_ranks,
+                    mastery_ranks=mastery_ranks,
+                    icon_url=icon_url,
+                )
+            )
+
+        avatar_url: str | None = None
+        if avatar_names is not None and asset_commit:
+            avatar_name = f"{operator_id}.png"
+            if avatar_name in avatar_names:
+                avatar_url = (
+                    "https://raw.githubusercontent.com/HellaOrg/HellaAssets/"
+                    f"{asset_commit}/operator/avatars/{quote(avatar_name, safe='')}"
+                )
+            else:
+                diagnostics.append(
+                    f"Operator {operator_id}: exact HellaAssets avatar missing "
+                    f"{avatar_name}"
+                )
+
+        operators.append(
+            Operator(
+                schema_version=1,
+                operator_id=operator_id,
+                name=character.name,
+                appellation=character.appellation,
+                rarity=rarity,
+                profession=character.profession,
+                sub_profession_id=character.sub_profession_id,
+                position=character.position,
+                tags=character.tag_list or [],
+                phases=[
+                    OperatorPhase(
+                        phase_index=phase_index,
+                        max_level=phase.max_level,
+                    )
+                    for phase_index, phase in enumerate(character.phases)
+                ],
+                skills=skills,
+                assets=OperatorAssets(avatar_url=avatar_url),
+            )
+        )
+        operator_ids.append(operator_id)
+
+    return operators, operator_ids, skipped_ids, diagnostics

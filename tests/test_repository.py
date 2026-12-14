@@ -23,6 +23,17 @@ def test_load_stage_table(tmp_path: Path) -> None:
     }
 
 
+def test_load_character_and_skill_tables(tmp_path: Path) -> None:
+    repository = make_repository(tmp_path)
+    characters = {"char_test": {"name": "Test"}}
+    skills = {"sk_test": {"levels": []}}
+    (repository.excel_root / "character_table.json").write_text(json.dumps(characters))
+    (repository.excel_root / "skill_table.json").write_text(json.dumps(skills))
+
+    assert repository.load_character_table() == characters
+    assert repository.load_skill_table() == skills
+
+
 def test_missing_file_has_actionable_error(tmp_path: Path) -> None:
     repository = make_repository(tmp_path)
 

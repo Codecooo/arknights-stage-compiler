@@ -16,6 +16,11 @@ from arknights_stage_compiler.parser.normalizer import (
     build_enemy_database_index,
     normalize_level,
     normalize_metadata,
+    normalize_operators,
+)
+from arknights_stage_compiler.remote_assets import (
+    HellaAssetsResolution,
+    HellaAssetsResolver,
 )
 from arknights_stage_compiler.source.repository import SourceRepository
 
@@ -38,6 +43,18 @@ class Manifest:
     compiler_version: str
     source_revision: str | None
     stages: list[StageResult]
+    operator_schema_version: int = 1
+    operators: list[OperatorResult] | None = None
+    hella_assets: dict[str, Any] | None = None
+
+
+@dataclass
+class OperatorResult:
+    operator_id: str
+    status: str
+    output: str | None = None
+    sha256: str | None = None
+    diagnostics: list[str] | None = None
 
 
 def source_revision(repository_root: Path) -> str | None:
@@ -74,6 +91,17 @@ def safe_stage_filename(stage_id: str) -> str:
     return f"{stage_id}.json"
 
 
+def safe_operator_filename(operator_id: str) -> str:
+    if (
+        not operator_id
+        or "/" in operator_id
+        or "\\" in operator_id
+        or operator_id in {".", ".."}
+    ):
+        raise ValueError(f"Invalid operator ID for output path: {operator_id}")
+    return f"{operator_id}.json"
+
+
 def write_json_atomic(path: Path, value: Any) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     content = (
@@ -92,9 +120,195 @@ def write_json_atomic(path: Path, value: Any) -> str:
 
 
 class Compiler:
-    def __init__(self, source_root: Path, output_root: Path) -> None:
+    def __init__(
+        self,
+        source_root: Path,
+        output_root: Path,
+        *,
+        skip_remote_assets: bool = False,
+        hella_assets_ref: str | None = None,
+    ) -> None:
         self.repository = SourceRepository(source_root)
         self.output_root = output_root
+        self.skip_remote_assets = skip_remote_assets
+        self.hella_assets_ref = hella_assets_ref
+
+    def compile_operators(
+        self,
+    ) -> tuple[
+        list[OperatorResult],
+        dict[str, Any],
+    ]:
+        results: list[OperatorResult] = []
+        try:
+            raw_characters = self.repository.load_character_table()
+            raw_skills = self.repository.load_skill_table()
+        except (FileNotFoundError, TypeError, ValueError) as exc:
+            diagnostics = [f"Operator catalog unavailable: {exc}"]
+            if self.skip_remote_assets:
+                hella_status = "skipped"
+                hella_diagnostics = [
+                    "HellaAssets remote resolution skipped by --skip-remote-assets"
+                ]
+                hella: HellaAssetsResolution = HellaAssetsResolution(
+                    repository="HellaOrg/HellaAssets",
+                    default_branch=None,
+                    commit_sha=None,
+                    avatar_path="operator/avatars",
+                    skill_path="operator/skills",
+                    avatar_names=set(),
+                    skill_names=set(),
+                    status=hella_status,
+                    diagnostics=hella_diagnostics,
+                )
+            else:
+                hella = HellaAssetsResolution(
+                    repository="HellaOrg/HellaAssets",
+                    default_branch=None,
+                    commit_sha=None,
+                    avatar_path="operator/avatars",
+                    skill_path="operator/skills",
+                    avatar_names=set(),
+                    skill_names=set(),
+                    status="not_attempted",
+                    diagnostics=[
+                        (
+                            "HellaAssets remote resolution not attempted because "
+                            "operator source tables are unavailable"
+                        )
+                    ],
+                )
+            return results, {
+                "repository": hella.repository,
+                "default_branch": hella.default_branch,
+                "commit_sha": hella.commit_sha,
+                "avatar_directory": hella.avatar_path,
+                "skill_directory": hella.skill_path,
+                "resolution_status": hella.status,
+                "resolved_avatar_count": 0,
+                "missing_avatar_count": 0,
+                "resolved_skill_icon_count": 0,
+                "missing_skill_icon_count": 0,
+                "diagnostics": [*diagnostics, *hella.diagnostics],
+            }
+
+        hella: HellaAssetsResolution
+        if self.skip_remote_assets:
+            hella = HellaAssetsResolution(
+                repository="HellaOrg/HellaAssets",
+                default_branch=None,
+                commit_sha=None,
+                avatar_path="operator/avatars",
+                skill_path="operator/skills",
+                avatar_names=set(),
+                skill_names=set(),
+                status="skipped",
+                diagnostics=[
+                    "HellaAssets remote resolution skipped by --skip-remote-assets"
+                ],
+            )
+        else:
+            hella = HellaAssetsResolver(ref=self.hella_assets_ref).resolve()
+
+        operators, operator_ids, skipped_ids, normalize_diagnostics = (
+            normalize_operators(
+                raw_characters,
+                raw_skills,
+                avatar_names=hella.avatar_names,
+                skill_names=hella.skill_names,
+                asset_commit=hella.commit_sha,
+            )
+        )
+
+        output_root = self.output_root / "operators"
+        resolved_avatar_count = 0
+        missing_avatar_count = 0
+        resolved_skill_icon_count = 0
+        missing_skill_icon_count = 0
+        operator_diagnostics: dict[str, list[str]] = {
+            operator_id: [] for operator_id in operator_ids
+        }
+
+        for diagnostic in normalize_diagnostics:
+            for operator_id in operator_ids:
+                if diagnostic.startswith(
+                    (f"Operator {operator_id}:", f"Operator {operator_id},")
+                ):
+                    if operator_id in operator_diagnostics:
+                        operator_diagnostics[operator_id].append(diagnostic)
+                    break
+
+        for operator in operators:
+            if operator.assets.avatar_url:
+                resolved_avatar_count += 1
+            else:
+                missing_avatar_count += 1
+            resolved_skill_icon_count += sum(
+                skill.icon_url is not None for skill in operator.skills
+            )
+            missing_skill_icon_count += sum(
+                skill.icon_url is None for skill in operator.skills
+            )
+
+            diagnostics = list(operator_diagnostics.get(operator.operator_id, []))
+            if hella.status == "skipped" or hella.status == "partial":
+                diagnostics.extend(hella.diagnostics)
+
+            status = "partial" if diagnostics else "complete"
+            filename = safe_operator_filename(operator.operator_id)
+            output_path = output_root / filename
+            sha256 = write_json_atomic(
+                output_path,
+                operator.model_dump(mode="json", by_alias=True),
+            )
+            relative_output = output_path.relative_to(self.output_root).as_posix()
+            results.append(
+                OperatorResult(
+                    operator_id=operator.operator_id,
+                    status=status,
+                    output=relative_output,
+                    sha256=sha256,
+                    diagnostics=diagnostics,
+                )
+            )
+
+        for operator_id in skipped_ids:
+            results.append(
+                OperatorResult(
+                    operator_id=operator_id,
+                    status="skipped",
+                    diagnostics=[
+                        next(
+                            (
+                                item
+                                for item in normalize_diagnostics
+                                if item.startswith(f"Operator {operator_id}:")
+                            ),
+                            f"Operator {operator_id}: skipped as a non-operator record",
+                        )
+                    ],
+                )
+            )
+
+        manifest_diagnostics = list(hella.diagnostics)
+        manifest_diagnostics.extend(
+            diagnostic
+            for diagnostic in normalize_diagnostics
+            if not diagnostic.startswith("Operator ")
+        )
+        return results, {
+            "repository": hella.repository,
+            "default_branch": hella.default_branch,
+            "commit_sha": hella.commit_sha,
+            "avatar_directory": hella.avatar_path,
+            "skill_directory": hella.skill_path,
+            "resolution_status": hella.status,
+            "resolved_avatar_count": resolved_avatar_count,
+            "missing_avatar_count": missing_avatar_count,
+            "resolved_skill_icon_count": resolved_skill_icon_count,
+            "missing_skill_icon_count": missing_skill_icon_count,
+            "diagnostics": manifest_diagnostics,
+        }
 
     def compile(self, stage_id: str | None = None) -> Manifest:
         stage_table = self.repository.load_stage_table()
@@ -107,6 +321,7 @@ class Compiler:
 
         enemy_database = self.repository.load_enemy_database()
         enemy_database_index = build_enemy_database_index(enemy_database)
+        operator_results, hella_manifest = self.compile_operators()
 
         if stage_id is not None:
             if stage_id not in stages_data:
@@ -123,6 +338,8 @@ class Compiler:
                             ],
                         )
                     ],
+                    operators=operator_results,
+                    hella_assets=hella_manifest,
                 )
             selected = {stage_id: stages_data[stage_id]}
         else:
@@ -250,6 +467,8 @@ class Compiler:
             compiler_version=COMPILER_VERSION,
             source_revision=source_revision(self.repository.root),
             stages=results,
+            operators=operator_results,
+            hella_assets=hella_manifest,
         )
         manifest_value = {key: value for key, value in asdict(manifest).items()}
         write_json_atomic(

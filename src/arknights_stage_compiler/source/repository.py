@@ -45,6 +45,14 @@ class SourceRepository:
         path = self.levels_root / "enemydata" / "enemy_database.json"
         return self._load_json(path)
 
+    def load_character_table(self) -> dict[str, Any]:
+        path = self.excel_root / "character_table.json"
+        return self._load_json(path)
+
+    def load_skill_table(self) -> dict[str, Any]:
+        path = self.excel_root / "skill_table.json"
+        return self._load_json(path)
+
     def resolve_level_path(self, level_id: str) -> Path:
         if not level_id or "\x00" in level_id:
             raise ValueError(f"Invalid level ID: {level_id}")

@@ -20,6 +20,8 @@ The expected source layout is:
   zh_CN/gamedata/excel/stage_table.json
   zh_CN/gamedata/levels/
   zh_CN/gamedata/levels/enemydata/enemy_database.json
+  zh_CN/gamedata/excel/character_table.json
+  zh_CN/gamedata/excel/skill_table.json
 ```
 
 The repository also accepts a root directly containing `gamedata/` for fixture
@@ -50,6 +52,29 @@ uv run arknights-stage-compiler compile \
   --stage main_00-01
 ```
 
+HellaAssets lookup is enabled for operator compilation. To compile locally
+without GitHub network access:
+
+```bash
+uv run arknights-stage-compiler compile \
+  --source /path/to/ArknightsGameData \
+  --output output \
+  --skip-remote-assets
+```
+
+An explicit HellaAssets branch, tag, or commit ref can be selected with:
+
+```bash
+uv run arknights-stage-compiler compile \
+  --source /path/to/ArknightsGameData \
+  --output output \
+  --hella-assets-ref main
+```
+
+The optional `GITHUB_TOKEN` environment variable increases public API limits.
+It is sent as a bearer token to GitHub API requests and is never written to
+output or logs.
+
 The source and output paths can also be configured with environment variables:
 
 ```bash
@@ -65,6 +90,8 @@ output/
   manifest.json
   stages/
     <stage-id>.json
+  operators/
+    <operator-id>.json
 ```
 
 Each stage JSON contains a `schema_version`, normalized metadata, battle rules,
@@ -91,6 +118,60 @@ The manifest contains:
 - local source Git revision when available;
 - every considered stage;
 - status, relative output path, SHA-256, and diagnostics.
+
+## Operator catalog
+
+The operator catalog is schema version `1`. It comes from the keyed
+`character_table.json` roster and resolves skill references by exact ID in
+`skill_table.json`. Limited, collaboration, welfare, and currently
+not-obtainable playable operators remain included. The positive inclusion rule
+requires a known playable profession, deployable position (`MELEE`, `RANGED`,
+or `ALL`), and at least one promotion phase. Records with `TRAP`/`TOKEN`
+profession or non-deployable positions are reported as skipped non-operator
+records.
+
+Each operator document contains:
+
+- canonical `operator_id`, name, appellation, rarity, profession,
+  sub-profession, position, and tags;
+- zero-based promotion phases with `max_level`;
+- one-based skill slots (`skill_index`);
+- exact skill IDs, unlock phase/level, normal ranks, and mastery ranks;
+- direct avatar URL and optional direct skill icon URLs.
+
+Normal ranks and mastery ranks are derived from ordered skill levels and the
+character skill reference's `levelUpCostCond`. The source skill-level array
+is not assumed to contain exactly seven normal ranks and three masteries.
+
+## Remote HellaAssets metadata
+
+HellaAssets images remain remote. The compiler uses only GitHub REST API
+metadata: repository metadata, the selected ref's commit SHA, and paginated
+listings for `operator/avatars/` and `operator/skills/`. It does not clone
+HellaAssets, request raw image bodies, create an `assets/` directory, or save
+image files.
+
+The repository default branch is discovered at compile time. A full commit
+SHA is resolved and used to construct immutable URLs in this form:
+
+```text
+https://raw.githubusercontent.com/HellaOrg/HellaAssets/<commit-sha>/<path>
+```
+
+Avatars are emitted only for the exact
+`operator/avatars/<operator_id>.png` filename. Suffixes such as `_2`, skin,
+test, or epoque variants are never fallback avatars.
+
+Skill icon URLs are emitted only for exact filenames derived from resolved
+source skill IDs, in the verified form
+`operator/skills/skill_icon_<skill_id>.png`, and only when that exact file
+exists in the remote directory index. Kengxxiao skill metadata does not expose
+an assumed icon field in the observed records, so no guessed mapping is used.
+Missing images or API failures leave URLs null and add diagnostics.
+
+The manifest records HellaAssets repository identity, default branch,
+immutable commit SHA, directory paths, resolution status, resolved/missing
+avatar and skill-icon counts, and concise network diagnostics.
 
 ## Status meanings
 
@@ -123,6 +204,12 @@ attribution notices must remain with the source.
 
 The external checkout is intentionally ignored by Git. Generated `output/`
 content is also ignored.
+
+HellaAssets is a separate external artwork source and no top-level license
+declaration was detected for that repository. Direct image URL references do
+not grant a redistribution license or transfer ownership. Public or commercial
+deployment requires separate review of Arknights/IP rights and HellaAssets
+terms. This compiler does not distribute or proxy HellaAssets image binaries.
 
 Some battle mechanics remain only partially interpreted. 
 Global buffs, branches, predefines, and some presentation/client fields

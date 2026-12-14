@@ -46,6 +46,15 @@ def build_parser() -> argparse.ArgumentParser:
         dest="stage_id",
         help="Compile only this stage ID.",
     )
+    compile_parser.add_argument(
+        "--skip-remote-assets",
+        action="store_true",
+        help="Skip HellaAssets network lookup and emit null image URLs.",
+    )
+    compile_parser.add_argument(
+        "--hella-assets-ref",
+        help="Optional HellaAssets branch, tag, or commit ref.",
+    )
     return parser
 
 
@@ -58,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
             manifest = Compiler(
                 source_root=args.source,
                 output_root=args.output,
+                skip_remote_assets=args.skip_remote_assets,
+                hella_assets_ref=args.hella_assets_ref,
             ).compile(args.stage_id)
         except (FileNotFoundError, TypeError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
@@ -77,6 +88,28 @@ def main(argv: list[str] | None = None) -> int:
             if stage.status in {"partial", "unsupported", "failed", "skipped"}:
                 reason = "; ".join(stage.diagnostics or [])
                 print(f"{stage.stage_id}: {stage.status}: {reason}", file=sys.stderr)
+        if manifest.operators:
+            operator_counts = {
+                status: sum(
+                    1 for operator in manifest.operators if operator.status == status
+                )
+                for status in ("complete", "partial", "skipped", "failed")
+            }
+            print(
+                "operators="
+                f"{len(manifest.operators)} "
+                f"complete={operator_counts['complete']} "
+                f"partial={operator_counts['partial']} "
+                f"skipped={operator_counts['skipped']} "
+                f"failed={operator_counts['failed']}"
+            )
+            for operator in manifest.operators:
+                if operator.status in {"partial", "failed"}:
+                    reason = "; ".join(operator.diagnostics or [])
+                    print(
+                        f"{operator.operator_id}: {operator.status}: {reason}",
+                        file=sys.stderr,
+                    )
         return 1 if counts["failed"] or counts["unsupported"] else 0
 
     parser.print_help(sys.stderr)
